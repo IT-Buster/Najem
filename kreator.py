@@ -63,6 +63,8 @@ def liczniki(b, okres):
             out.append({"lid": l["id"], "nazwa": l["nazwa"], "rodzaj": "woda", "nr": l["nr_wodomierza"], "glowny": False})
         if ma_cieplo(l):
             out.append({"lid": l["id"], "nazwa": l["nazwa"], "rodzaj": "cieplo", "nr": l["nr_cieplomierza"], "glowny": False})
+    # najpierw wszystkie wodomierze, potem ciepłomierze (w grupie: główny, potem lokale) — spisuje się jednym obchodem
+    out.sort(key=lambda x: RODZAJE.index(x["rodzaj"]))
     g_ = granica(okres)
     okno = ((g_ - OKNO).isoformat(), (g_ + OKNO).isoformat())
     for x in out:

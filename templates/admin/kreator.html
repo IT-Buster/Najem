@@ -32,8 +32,12 @@
   <p class="muted">Budynek nie ma liczników — ten krok jest pominięty.</p>
   {% else %}
   <p class="muted small">Odczyty z telemetrii i zatwierdzone odczyty najemców pojawiają się tu same. Dla brakujących zrób zdjęcie licznika, wpisz stan i zapisz — kreator przejdzie do następnego.</p>
-  <ul class="kr-list">
   {% for x in liczniki %}
+  {% if loop.changed(x.rodzaj) %}{% if not loop.first %}</ul>{% endif %}
+  <h3 class="kr-grupa">{{ 'Wodomierze' if x.rodzaj == 'woda' else 'Ciepłomierze' }}
+    <span class="muted small">{{ liczniki|selectattr('rodzaj', 'equalto', x.rodzaj)|selectattr('stan', 'ne', none)|list|length }} z {{ liczniki|selectattr('rodzaj', 'equalto', x.rodzaj)|list|length }}</span></h3>
+  <ul class="kr-list">
+  {% endif %}
     <li class="kr-licznik{% if x.stan is not none %} ok{% endif %}" id="l-{{ x.klucz }}">
       <form method="post" action="{{ url_for('zarzadca.kreator_licznik', b=b.id, okres=okres) }}" enctype="multipart/form-data" data-zdjecia autocomplete="off">
         {{ csrf() }}<input type="hidden" name="lid" value="{{ x.lid }}"><input type="hidden" name="rodzaj" value="{{ x.rodzaj }}">
@@ -190,6 +194,11 @@
 </section>
 <script src="{{ static_v('zdjecia.js') }}"></script>
 <script>
+(function () {   // po zapisie: kursor w polu stanu następnego licznika
+  var li = location.hash.indexOf('#l-') === 0 && document.getElementById(location.hash.slice(1));
+  var inp = li && li.querySelector('[name=stan]');
+  if (inp && !inp.value) inp.focus({preventScroll: true});
+})();
 document.querySelectorAll('.kr-foto input').forEach(function (inp) {
   inp.addEventListener('change', function () {
     var s = inp.parentNode.querySelector('span');

@@ -450,3 +450,5 @@ a.who-login { color: var(--text); text-decoration: none; } a.who-login:hover { c
   .kr-steps a { font-size: .8rem; padding: .5rem .2rem; }
 }
 .kr-wybor { display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; }
+.kr-grupa { margin: 1.2rem 0 .3rem; font-size: 1rem; display: flex; gap: .6rem; align-items: baseline; }
+.kr-grupa:first-of-type { margin-top: .6rem; }
