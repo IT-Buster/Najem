@@ -363,8 +363,6 @@ def media_lokalu(lokal, om):
             sposob = f"{liczba(z[rodzaj], miejsc)} {jedn}" + (" (faktura 0)" if r["faktura"] and not r["faktura"]["zuzycie"] else "")
         else:
             sposob = f"{zl_txt(r['cena'])} × {liczba(z[rodzaj], miejsc)} {jedn}"
-            if r["wsp"] is not None and r["wsp"] != 1:
-                sposob += f" × wsp. {liczba(r['wsp'], 4)}"
         poz.append((tytul, sposob, kw))
     if ma_cieplo(lokal):
         fs = faktura("cieplo", om, b["id"], ze_zuzyciem=False)    # opłaty stałe (są też latem, przy 0 GJ)
@@ -376,7 +374,7 @@ def media_lokalu(lokal, om):
             if fs["oplata_stala"]:
                 nl = lokale_cieplo(b)
                 poz.append(("Ogrzewanie – opłata przesyłowa + moc cieplna",
-                            f"{zl_txt(Decimal(fs['oplata_stala']) / 100)} / {nl} lok.",
+                            "",
                             grosze(Decimal(fs["oplata_stala"]) / 100 / nl)))
     # te same uwagi z podziału mogą się powtórzyć
     return poz, list(dict.fromkeys(uwagi))
