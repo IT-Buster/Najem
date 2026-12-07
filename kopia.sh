@@ -3,8 +3,9 @@
 #
 # Tworzy spójną kopię bazy (sqlite3 .backup), sprawdza ją i pakuje razem ze zdjęciami i ustawieniami instancji
 # do  KOPIE/asystentnajmu-RRRR-MM-DD_GGMM.tar.gz . Lokalnie trzyma ostatnie LOKALNIE_DNI dni.
-# Jeśli jest skonfigurowany rclone (zdalny dysk CEL, np. Google Drive), wysyła kopię do  CEL/dzienne/
-# (kopie starsze niż ZDALNIE_DNI dni są usuwane) i — 1. dnia miesiąca — także do  CEL/miesieczne/ (bez usuwania).
+# Jeśli jest skonfigurowany rclone (zdalny dysk CEL, np. Google Drive), co ZDALNIE_CO_DNI dni (domyślnie 14)
+# wysyła kopię do  CEL/dzienne/  (kopie starsze niż ZDALNIE_DNI dni są usuwane). Datę ostatniej wysyłki trzyma
+# w  KOPIE/.ostatnia_wysylka ; ZDALNIE_CO_DNI=1 przywraca wysyłkę codzienną.
 #
 # Kod aplikacji odtwarza się z GitHuba, dane z tej kopii — zob. docs/ODTWARZANIE.md.
 # Ustawienia (zmienne środowiskowe, wszystkie opcjonalne):
@@ -17,7 +18,8 @@ DANE=${NAJEM_DANE:-/workspace/asystentnajmu-dane}
 KOPIE=${NAJEM_KOPIE:-/workspace/asystentnajmu-kopie}
 CEL=${NAJEM_KOPIA_CEL:-gdrive:asystentnajmu-kopie}
 LOKALNIE_DNI=${LOKALNIE_DNI:-14}
-ZDALNIE_DNI=${ZDALNIE_DNI:-60}
+ZDALNIE_DNI=${ZDALNIE_DNI:-180}
+ZDALNIE_CO_DNI=${ZDALNIE_CO_DNI:-14}
 RCLONE=${RCLONE:-/workspace/bin/rclone}
 [ -x "$RCLONE" ] || RCLONE=$(command -v rclone || true)
 
@@ -50,11 +52,13 @@ find "$KOPIE" -maxdepth 1 -name 'asystentnajmu-*.tar.gz' -mtime +"$LOKALNIE_DNI"
 
 # 4. wysyłka na dysk zdalny (Google Drive przez rclone), jeśli skonfigurowany
 zdalny=${CEL%%:*}
-if [ -n "$RCLONE" ] && "$RCLONE" listremotes 2>/dev/null | grep -qx "$zdalny:"; then
-    "$RCLONE" copy "$plik" "$CEL/dzienne/" && log "wysłano: $CEL/dzienne/$(basename "$plik")"
-    if [ "$(date +%d)" = "01" ]; then
-        "$RCLONE" copy "$plik" "$CEL/miesieczne/" && log "wysłano: $CEL/miesieczne/$(basename "$plik")"
-    fi
+wysylka="$KOPIE/.ostatnia_wysylka"
+teraz=$(date +%s)
+# zapas 2 h, żeby przesunięcie godziny kopii nie przesuwało wysyłki o cały dzień
+if [ -f "$wysylka" ] && [ $(( teraz - $(cat "$wysylka") )) -lt $(( ZDALNIE_CO_DNI * 86400 - 7200 )) ]; then
+    log "wysyłka na dysk zdalny co $ZDALNIE_CO_DNI dni — następna po $(date -d "@$(( $(cat "$wysylka") + ZDALNIE_CO_DNI * 86400 - 7200 ))" '+%Y-%m-%d' 2>/dev/null || echo '?')"
+elif [ -n "$RCLONE" ] && "$RCLONE" listremotes 2>/dev/null | grep -qx "$zdalny:"; then
+    "$RCLONE" copy "$plik" "$CEL/dzienne/" && echo "$teraz" > "$wysylka" && log "wysłano: $CEL/dzienne/$(basename "$plik")"
     "$RCLONE" delete --min-age "${ZDALNIE_DNI}d" "$CEL/dzienne/" 2>>"$LOG" || log "uwaga: nie udało się usunąć starych kopii zdalnych"
 else
     log "uwaga: rclone / dysk '$zdalny:' nieskonfigurowany — kopia tylko lokalna"
