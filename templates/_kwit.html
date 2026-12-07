@@ -43,3 +43,13 @@
   {{ kwit(u, n, pozycje, rachunek, podglad, 'Kopia') }}
 </div>
 {%- endmacro %}
+
+
+{# Pasek oszczędny (jak w arkuszu): oryginał obok kopii, kilka lokali na kartce A4 #}
+{% macro pasek(u, n, pozycje, rachunek) -%}
+<div class="strip">
+  {{ kwit(u, n, pozycje, rachunek, False, 'Oryginał') }}
+  <div class="cut-v print-only" aria-hidden="true"></div>
+  {{ kwit(u, n, pozycje, rachunek, False, 'Kopia') }}
+</div>
+{%- endmacro %}

@@ -308,10 +308,21 @@ def powiadom_faktura(f):
 
 
 def powiadom_zawiadomienia(okres):
-    rows = get_db().execute("""SELECT l.nazwa, n.do_zaplaty FROM naliczenia n JOIN umowy u ON u.id=n.umowa_id
+    rows = get_db().execute("""SELECT n.id, l.nazwa, n.do_zaplaty FROM naliczenia n JOIN umowy u ON u.id=n.umowa_id
                                JOIN lokale l ON l.id=u.lokal_id WHERE n.okres_czynsz=? ORDER BY l.nazwa""", (okres,)).fetchall()
-    tresc = f"Wystawiono zawiadomienia za {fmt_okres(okres)}:\n\n" + "".join(
+    tresc = f"Wystawiono zawiadomienia za {fmt_okres(okres)} (PDF w załączniku):\n\n" + "".join(
         f"  {r['nazwa']}: {_zl(r['do_zaplaty'])}\n" for r in rows)
     tresc += f"\nRazem: {_zl(sum(r['do_zaplaty'] for r in rows))}\n\n"
     tresc += f"{request.url_root.rstrip('/')}{url_for('.rozliczenia', okres=okres)}\n"
-    gmail.powiadom(f"Zawiadomienia za {fmt_okres(okres)} wystawione", tresc)
+    gmail.powiadom(f"Zawiadomienia za {fmt_okres(okres)} wystawione", tresc,
+                   zalaczniki=lambda: _pdf_zawiadomien([r["id"] for r in rows]))
+
+
+def _pdf_zawiadomien(ids):
+    """Jeden PDF ze wszystkimi zawiadomieniami do e-maila. Gdy się nie uda, e-mail idzie bez niego — z komunikatem."""
+    import pdf
+    try:
+        return [pdf.zawiadomienia_pdf(ids)]
+    except pdf.BladPdf as e:
+        flash(f"Bez załącznika PDF: {e}", "err")
+        return []

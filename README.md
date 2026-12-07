@@ -13,6 +13,7 @@ Flask + SQLite, bez frameworków front-endowych; działa na telefonie i drukuje 
 - **Odczyty liczników** — ciepłomierze i wodomierze lokali oraz liczniki główne budynku, kontrola sumy podliczników.
 - **Faktury mediów** — woda (z odliczeniem wody ogrodowej) i ciepło (z opłatami stałymi).
 - **Rozliczenia** — zawiadomienia o wysokości opłat: podgląd, wystawianie, cofanie, druk (oryginał + kopia na kartce A4).
+  Po wystawieniu zarządcy z adresem e-mail dostają powiadomienie z PDF zawiadomień (oryginał obok kopii, kilka lokali na kartce) (wymaga Chromium na serwerze).
 - **Wpłaty i salda** (+ niedopłata, − nadpłata) — potwierdzanie wpłaty jednym kliknięciem (kwota należna
   już wpisana), salda w rozbiciu na rok kalendarzowy.
 - **Podatek od najmu** (ryczałt) i rejestr wydatków.

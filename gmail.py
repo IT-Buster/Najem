@@ -176,7 +176,7 @@ def odbiorcy():
         "SELECT DISTINCT email FROM users WHERE role='zarzadca' AND aktywny=1 AND coalesce(email,'')<>''")]
 
 
-def wyslij(do, temat, tresc, d=None):
+def wyslij(do, temat, tresc, d=None, zalaczniki=None):
     import smtplib
     from email.message import EmailMessage
     d = d or dane()
@@ -187,6 +187,8 @@ def wyslij(do, temat, tresc, d=None):
     m["To"] = ", ".join(do)
     m["Subject"] = temat
     m.set_content(tresc)
+    for nazwa, dane_pdf in zalaczniki or ():
+        m.add_attachment(dane_pdf, maintype="application", subtype="pdf", filename=nazwa)
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=20) as s:
             s.login(d["login"], d["haslo"])
@@ -197,14 +199,17 @@ def wyslij(do, temat, tresc, d=None):
         raise BladGmail(f"Nie udało się wysłać e-maila ({e.__class__.__name__}).")
 
 
-def powiadom(temat, tresc):
-    """Wysyła powiadomienie do zarządców z e-mailem. Błąd wysyłki nie przerywa pracy — tylko komunikat."""
+def powiadom(temat, tresc, zalaczniki=None):
+    """Wysyła powiadomienie do zarządców z e-mailem. Błąd wysyłki nie przerywa pracy — tylko komunikat.
+    zalaczniki: lista (nazwa pliku, bajty PDF) albo funkcja, która ją zwraca (wołana tylko, gdy jest do kogo wysłać)."""
     from flask import flash
     do = odbiorcy()
     if not do or not dane():
         return
+    if callable(zalaczniki):
+        zalaczniki = zalaczniki()
     try:
-        wyslij(do, temat, tresc)
+        wyslij(do, temat, tresc, zalaczniki=zalaczniki)
         flash(f"Wysłano powiadomienie e-mail: {', '.join(do)}.", "ok")
     except BladGmail as e:
         flash(f"Powiadomienie e-mail nie zostało wysłane: {e}", "err")
