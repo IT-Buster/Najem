@@ -16,8 +16,8 @@ PRZEGLADARKI = ("chromium", "chromium-browser", "google-chrome", "google-chrome-
 SZABLON = """<!doctype html>
 <html lang="pl"><head><meta charset="utf-8"><title>Zawiadomienia {{ okres }}</title>
 <style>{{ css|safe }}</style></head>
-<body><main class="content">{% from "_kwit.html" import pasek %}
-{% for k in kwity %}{{ pasek(k.u, k.n, k.pozycje, k.rachunek) }}{% endfor %}</main></body></html>"""
+<body><main class="content">{% from "_kwit.html" import kartka %}
+{% for k in kwity %}{{ kartka(k.u, k.n, k.pozycje, k.rachunek) }}{% endfor %}</main></body></html>"""
 
 
 class BladPdf(Exception):
