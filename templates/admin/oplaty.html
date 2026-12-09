@@ -11,6 +11,33 @@
   </form>
   {% endif %}
 </div>
+{% if pokaz_skan %}
+<section class="panel-box" id="skan" data-url="{{ url_for('zarzadca.oplaty_poczta_stan') }}" data-trwa="{{ 1 if skan.trwa else 0 }}">
+  <h2 style="margin-top:0">Sprawdzanie przelewów</h2>
+  <progress id="skan-pasek" max="100" value="{{ skan.proc or 0 }}" style="width:100%;height:1.2rem"></progress>
+  <p id="skan-etap" class="muted" style="margin:.4rem 0">{{ skan.etap or 'Start…' }}</p>
+  <ul id="skan-wyniki" class="flash-list" style="list-style:none;padding:0;margin:0">
+    {% for k, t in (skan.wyniki or []) %}<li class="flash flash-{{ k }}">{{ t }}</li>{% endfor %}
+  </ul>
+  <p class="muted small" id="skan-info"{% if not skan.trwa %} hidden{% endif %}>Możesz zostać na stronie — wyniki pojawią się same (pierwsze sprawdzenie poczty trwa ok. pół minuty, kolejne szybciej).</p>
+</section>
+<script>
+(function(){
+  var box=document.getElementById('skan'); if(!box||box.dataset.trwa!=='1') return;
+  document.querySelectorAll('form[action$="/oplaty/poczta"] button').forEach(function(b){b.disabled=true;});
+  function tick(){
+    fetch(box.dataset.url,{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(s){
+      document.getElementById('skan-pasek').value=s.proc||0;
+      document.getElementById('skan-etap').textContent=s.etap||'';
+      var ul=document.getElementById('skan-wyniki'); ul.innerHTML='';
+      (s.wyniki||[]).forEach(function(w){var li=document.createElement('li');li.className='flash flash-'+w[0];li.textContent=w[1];ul.appendChild(li);});
+      if(s.trwa){setTimeout(tick,1000);} else {var u=new URL(location.href);u.searchParams.set('skan','1');location.replace(u);}
+    }).catch(function(){setTimeout(tick,3000);});
+  }
+  setTimeout(tick,700);
+})();
+</script>
+{% endif %}
 
 <form class="toolbar" method="get">
   <input type="hidden" name="rok" value="{{ rok }}">

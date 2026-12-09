@@ -16,6 +16,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from datetime import date, timedelta
 from email.policy import default as POLITYKA
 from email.utils import parsedate_to_datetime
@@ -169,7 +170,8 @@ def oplaty():
     lata = list(range(date.today().year, int(OD[:4]) - 1, -1))
     return render_template("admin/oplaty.html", active="oplaty", do_zaplaty=do_zaplaty, zaplacone=zaplacone,
                            przelewy=przelewy, f=f, rok=rok, lata=lata, rodzaje=RODZAJE_OPLAT, nazwy=NAZWY,
-                           gmail_ok=bool(gmail.dane()), drive_ok=drive_ok(), dzis=date.today().isoformat(), od=OD, fb=fb,
+                           gmail_ok=bool(gmail.dane()), drive_ok=drive_ok(), skan=stan_skanu(),
+                           pokaz_skan=bool(request.args.get("skan")) or stan_skanu().get("trwa", False), dzis=date.today().isoformat(), od=OD, fb=fb,
                            do_przypisania=do_przypisania, sumy=sumy, razem=razem,
                            budynki=budynki_lista(),
                            suma_do=sum(p["kwota"] - p.get("wplacono", 0) for p in do_zaplaty),
@@ -384,27 +386,62 @@ def _foldery(imap):
     return wynik or ["INBOX"]
 
 
-def skanuj(dni=400):
-    """Przegląda potwierdzenia przelewów z ostatnich dni. Zwraca (nowe, dopasowane)."""
+def _nazwa_folderu(s):
+    """Nazwa folderu IMAP (zmodyfikowane UTF-7, np. „Za&AUIBBQ-cznik”) → „Załącznik”."""
+    import base64
+
+    def dek(m):
+        if not m.group(1):
+            return "&"
+        b = m.group(1).replace(",", "/")
+        return base64.b64decode(b + "=" * (-len(b) % 4)).decode("utf-16-be", errors="replace")
+    try:
+        return re.sub(r"&([^-]*)-", dek, s)
+    except Exception:
+        return s
+
+
+def skanuj(dni=None, postep=None):
+    """Przegląda potwierdzenia przelewów. Bez dni: od ostatniego skanu (−7 dni zapasu), za pierwszym razem 400 dni.
+    postep(tekst, zrobione, wszystkie) — opcjonalnie, do paska postępu. Zwraca (nowe, dopasowane)."""
     d = gmail.dane()
     if not d:
         raise gmail.BladGmail("Skrzynka Gmail nie jest skonfigurowana (Ustawienia).")
     db = get_db()
     znane = {r[0] for r in db.execute("SELECT msgid FROM przelewy_poczta")}
+    if dni is None:
+        r = db.execute("SELECT wartosc FROM ustawienia WHERE klucz='skan_poczty'").fetchone()
+        try:
+            dni = max(14, (date.today() - date.fromisoformat(r[0])).days + 7) if r else 400
+        except ValueError:
+            dni = 400
     od_dnia = date.today() - timedelta(days=dni)
     mies = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     od = f"{od_dnia.day:02d}-{mies[od_dnia.month - 1]}-{od_dnia.year}"
+    if postep:
+        postep("Poczta: łączenie z Gmailem…", 0, 1)
     imap = gmail.polacz(d["login"], d["haslo"])
     nowe = dop = 0
     try:
-        for folder, (nadawca, temat, bank) in ((f, b) for f in _foldery(imap) for b in BANKI):
+        foldery = _foldery(imap)
+        for nr, folder in enumerate(foldery):
+            if postep:
+                postep(f"Poczta: {_nazwa_folderu(folder)} ({nr + 1} z {len(foldery)})", nr, len(foldery))
             if imap.select('"' + folder + '"', readonly=True)[0] != "OK":
                 continue
-            typ, ids = imap.search(None, "FROM", f'"{nadawca}"', "SINCE", od)
+            kryteria = []                                  # jedno wyszukiwanie: OR FROM a FROM b … SINCE
+            for nadawca, _t, _b in BANKI:
+                kryteria = ["FROM", f'"{nadawca}"'] if not kryteria else ["OR", *kryteria, "FROM", f'"{nadawca}"']
+            typ, ids = imap.search(None, *kryteria, "SINCE", od)
             for i in (ids[0].split() if ids and ids[0] else [])[-200:]:
-                typ, nagl = imap.fetch(i, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT)])")
+                typ, nagl = imap.fetch(i, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT FROM)])")
                 h = email.message_from_bytes(next((c[1] for c in nagl if isinstance(c, tuple)), b""),
                                              policy=POLITYKA)
+                od_kogo = str(h["From"] or "").lower()
+                bank_ = next(((n, t, b) for n, t, b in BANKI if n in od_kogo), None)
+                if bank_ is None:
+                    continue
+                nadawca, temat, bank = bank_
                 msgid = (h["Message-ID"] or f"{bank}:{i.decode()}").strip()
                 if msgid in znane or not str(h["Subject"] or "").startswith(temat):
                     continue
@@ -434,6 +471,8 @@ def skanuj(dni=400):
                             p["okres"], wynik, _budynek_przelewu(db, p["rodzaj"], wynik)))
                 nowe += 1
                 dop += bool(wynik)
+        db.execute("INSERT OR REPLACE INTO ustawienia (klucz, wartosc) VALUES ('skan_poczty', ?)",
+                   (date.today().isoformat(),))
         db.commit()
     except imaplib.IMAP4.error as e:
         raise gmail.BladGmail(f"Błąd odczytu skrzynki: {e}")
@@ -466,18 +505,22 @@ def drive_ok():
     return WYCIAGI.split(":")[0] + ":" in r.stdout.split()
 
 
-def skanuj_drive():
+def skanuj_drive(postep=None):
     """Wczytuje nowe lub zmienione pliki CSV z folderu Wyciagi. Zwraca listę (nazwa, wynik|błąd)."""
+    if postep:
+        postep("Drive: lista plików w folderze Wyciagi…", 0, 1)
     r = _rclone("lsjson", WYCIAGI, "--files-only", "--no-mimetype", "--fast-list")
     if r.returncode != 0:
         raise BladWyciagu("Nie mogę odczytać folderu Wyciagi na Google Drive: "
                           + (r.stderr.strip().splitlines() or ["?"])[-1][-200:])
     db = get_db()
     raport = []
-    for f in sorted(json.loads(r.stdout or "[]"), key=lambda f: f.get("ModTime", "")):
+    pliki = [f for f in sorted(json.loads(r.stdout or "[]"), key=lambda f: f.get("ModTime", ""))
+             if (f.get("Path") or f.get("Name") or "").lower().endswith(".csv")]     # PDF-y są zaszyfrowane
+    for nr, f in enumerate(pliki):
         nazwa, fid, mod = f.get("Path") or f.get("Name"), f.get("ID") or f.get("Path"), f.get("ModTime", "")
-        if not nazwa.lower().endswith(".csv"):
-            continue                                   # PDF-y są zaszyfrowane — tylko CSV
+        if postep:
+            postep(f"Drive: {nazwa[:60]} ({nr + 1} z {len(pliki)})", nr, len(pliki))
         stary = db.execute("SELECT zmieniony FROM wyciagi_pliki WHERE id=?", (fid,)).fetchone()
         if stary and stary["zmieniony"] == mod:
             continue
@@ -497,32 +540,84 @@ def skanuj_drive():
     return raport
 
 
+def _plik_stanu():
+    from app import INSTANCE
+    return os.path.join(str(INSTANCE), "skan-przelewow.json")
+
+
+def stan_skanu():
+    try:
+        with open(_plik_stanu(), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if st.get("trwa") and time.time() - st.get("czas", 0) > 900:      # przerwany (np. restart serwera)
+        st.update(trwa=False, etap="Przerwano — spróbuj ponownie.", blad=True)
+    return st
+
+
+def _zapisz_stan(**k):
+    p = _plik_stanu()
+    with open(p + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(k, f, ensure_ascii=False)
+    os.replace(p + ".tmp", p)
+
+
+def _skan_w_tle(aplikacja, z_gmaila, z_drive):
+    """Sprawdzanie w osobnym wątku (bez limitu czasu żądania); postęp w pliku stanu, strona go odpytuje."""
+    wyniki, start = [], time.time()
+    # udział etapów w pasku: poczta 0–80%, Drive 80–100% (albo całość, gdy jest tylko jedno źródło)
+    zakres = {"g": (0, 80 if z_drive else 100), "d": (80 if z_gmaila else 0, 100)}
+
+    def postep_(etap):
+        lo, hi = zakres[etap]
+
+        def f(tekst, zrobione, wszystkie):
+            _zapisz_stan(trwa=True, etap=tekst, proc=int(lo + (hi - lo) * zrobione / max(wszystkie, 1)),
+                         wyniki=wyniki, czas=start)
+        return f
+    with aplikacja.app_context():
+        try:
+            if z_gmaila:
+                try:
+                    nowe, dop = skanuj(postep=postep_("g"))
+                    wyniki.append(["ok", f"Poczta: nowe potwierdzenia przelewów {nowe}, dopasowane do opłat {dop}."
+                                   if nowe else "Poczta: brak nowych potwierdzeń przelewów."])
+                except gmail.BladGmail as e:
+                    wyniki.append(["err", f"Poczta: {e}"])
+            if z_drive:
+                try:
+                    raport = skanuj_drive(postep=postep_("d"))
+                    wyniki += [["ok", f"Drive / Wyciagi — {n}: {o}."] for n, o in raport] or [
+                        ["ok", "Drive / Wyciagi: brak nowych wyciągów."]]
+                except (BladWyciagu, subprocess.TimeoutExpired) as e:
+                    wyniki.append(["err", f"Drive / Wyciagi: {e}"])
+        except Exception as e:                                       # noqa: BLE001 — pokaż zamiast wisieć
+            wyniki.append(["err", f"Nieoczekiwany błąd: {e}"])
+        _zapisz_stan(trwa=False, etap=f"Gotowe ({int(time.time() - start)} s)", proc=100, wyniki=wyniki,
+                     czas=start, koniec=time.time())
+
+
 @bp.post("/oplaty/poczta")
 def oplaty_poczta():
-    """Sprawdza potwierdzenia przelewów w Gmailu i wyciągi CSV w folderze Wyciagi na Google Drive."""
-    jest_cos = False
-    if gmail.dane():
-        jest_cos = True
-        try:
-            nowe, dop = skanuj()
-            flash(f"Poczta: nowe potwierdzenia przelewów {nowe}, dopasowane do opłat {dop}." if nowe
-                  else "Poczta: brak nowych potwierdzeń przelewów.", "ok")
-        except gmail.BladGmail as e:
-            flash(f"Poczta: {e}", "err")
-    if drive_ok():
-        jest_cos = True
-        try:
-            raport = skanuj_drive()
-            if raport:
-                for nazwa, opis in raport:
-                    flash(f"Drive / Wyciagi — {nazwa}: {opis}.", "ok")
-            else:
-                flash("Drive / Wyciagi: brak nowych wyciągów.", "ok")
-        except (BladWyciagu, subprocess.TimeoutExpired) as e:
-            flash(f"Drive / Wyciagi: {e}", "err")
-    if not jest_cos:
+    """Uruchamia w tle sprawdzanie potwierdzeń w Gmailu i wyciągów CSV w folderze Wyciagi na Google Drive."""
+    import threading
+    from flask import current_app
+    z_gmaila, z_drive = bool(gmail.dane()), drive_ok()
+    if not (z_gmaila or z_drive):
         flash("Nie skonfigurowano ani Gmaila, ani folderu Wyciagi na Google Drive.", "err")
-    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
+        return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
+    if not stan_skanu().get("trwa"):
+        _zapisz_stan(trwa=True, etap="Start…", proc=0, wyniki=[], czas=time.time())
+        threading.Thread(target=_skan_w_tle, args=(current_app._get_current_object(), z_gmaila, z_drive),
+                         daemon=True).start()
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None, skan=1))
+
+
+@bp.get("/oplaty/poczta/stan")
+def oplaty_poczta_stan():
+    from flask import jsonify
+    return jsonify(stan_skanu())
 
 
 @bp.post("/oplaty/przelew/<int:pid>/budynek")
