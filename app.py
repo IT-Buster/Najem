@@ -235,6 +235,35 @@ CREATE TABLE IF NOT EXISTS faktury (
     uwagi         TEXT
 );
 
+-- Opłaty zarządcy bez faktury mediów (śmieci, inne) — do oznaczania zapłaty w zakładce Opłaty
+CREATE TABLE IF NOT EXISTS oplaty (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    rodzaj         TEXT NOT NULL CHECK (rodzaj IN ('smieci', 'inne')),
+    okres          TEXT NOT NULL,             -- RRRR-MM
+    opis           TEXT,
+    kwota          INTEGER NOT NULL,          -- grosze
+    termin         TEXT,
+    zaplacono      TEXT,                      -- data zapłaty; NULL = do zapłaty
+    zaplata_zrodlo TEXT,                      -- np. „potwierdzenie VeloBank z 2026-06-15”
+    budynek_id     INTEGER REFERENCES budynki(id),
+    created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Potwierdzenia przelewów znalezione w poczcie (każdy e-mail raz)
+CREATE TABLE IF NOT EXISTS przelewy_poczta (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    msgid      TEXT NOT NULL UNIQUE,
+    bank       TEXT,
+    data       TEXT,
+    odbiorca   TEXT,
+    tytul      TEXT,
+    kwota      INTEGER,
+    rodzaj     TEXT,                          -- woda / cieplo / smieci / podatek / NULL (nierozpoznany)
+    okres      TEXT,                          -- podatek: miesiąc z „Okres rozliczenia”
+    dopasowano TEXT,                          -- np. „faktury:12”, „podatek_wplaty:3”, NULL = bez dopasowania
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 -- Zawiadomienia o wysokości opłat (zamrożony stan w chwili wystawienia)
 CREATE TABLE IF NOT EXISTS naliczenia (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -341,6 +370,10 @@ def init_db():
                                 ("umowy", "tylko_informacja", "INTEGER NOT NULL DEFAULT 0"),
                                 ("lokale", "budynek_id", "INTEGER REFERENCES budynki(id)"),
                                 ("faktury", "budynek_id", "INTEGER REFERENCES budynki(id)"),
+                                # zapłata faktury przez zarządcę (zakładka Opłaty)
+                                ("faktury", "termin", "TEXT"),
+                                ("faktury", "zaplacono", "TEXT"),
+                                ("faktury", "zaplata_zrodlo", "TEXT"),
                                 ("odczyty", "zrodlo", "TEXT"),          # NULL = wpisany ręcznie, 'pomiar' = z pomiarów
                                 ("budynki", "nr_wodomierza", "TEXT"),   # liczniki główne budynku
                                 ("budynki", "nr_cieplomierza", "TEXT"),
@@ -763,6 +796,7 @@ import pomiary  # noqa: E402,F401
 import wiadomosci  # noqa: E402,F401
 import konto  # noqa: E402,F401
 import kreator  # noqa: E402,F401
+import oplaty  # noqa: E402,F401
 import zarzadcy  # noqa: E402,F401
 app.register_blueprint(admin_bp)
 

@@ -23,6 +23,7 @@ ADMIN_MENU = [
     ("rozliczenia", "Rozliczenia"),
     ("liczniki", "Odczyty liczników"),
     ("faktury", "Faktury mediów"),
+    ("oplaty", "Opłaty do zapłaty"),
     ("wplaty", "Wpłaty"),
     ("podatek", "Podatek"),
     ("wydatki", "Wydatki"),

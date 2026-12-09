@@ -740,6 +740,7 @@ def _faktura_form(f):
     if o and not OKRES_RE.fullmatch(o):
         f.error("okres", "Miesiąc w formacie RRRR-MM.")
     f.date("data", "Data wystawienia", required=False)
+    f.date("termin", "Termin płatności", required=False)
     f.number("zuzycie", "Zużycie", 0, 10**7, required=True, integer=False)
     f.money("kwota", "Kwota brutto", positive=True)
     f.money("oplata_stala", "Opłaty stałe", required=False)
