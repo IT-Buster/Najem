@@ -146,6 +146,19 @@ def oplaty():
     zaplacone = sorted((p for p in pozycje(rok) if p["status"] == "zaplacone" and _pasuje(p["budynek_id"], fb)),
                        key=lambda p: p["zaplacono"], reverse=True)
     do_przypisania = [p for p in pozycje() if p["status"] != "zaplacone"]
+    # sumy miesięczne (za który miesiąc), opłaty bez podatku; podatek osobno
+    miesiace = {}
+    for p in pozycje(rok):
+        if not _pasuje(p["budynek_id"], fb):
+            continue
+        m = miesiace.setdefault(p["okres"], {"okres": p["okres"], "woda": 0, "cieplo": 0, "smieci": 0, "inne": 0,
+                                             "podatek": 0, "oplaty": 0, "zaplacone": 0})
+        m[p["rodzaj"]] += p["kwota"]
+        if p["rodzaj"] != "podatek":
+            m["oplaty"] += p["kwota"]
+            m["zaplacone"] += p["kwota"] if p["status"] == "zaplacone" else 0
+    sumy = sorted(miesiace.values(), key=lambda m: m["okres"])
+    razem = {k: sum(m[k] for m in sumy) for k in ("woda", "cieplo", "smieci", "inne", "podatek", "oplaty", "zaplacone")}
     przelewy = [z for z in get_db().execute("SELECT * FROM przelewy_poczta WHERE odbiorca IS NOT NULL "
                                             "ORDER BY data DESC, id DESC LIMIT 60").fetchall()
                 if _pasuje(z["budynek_id"], fb)][:30]
@@ -154,7 +167,7 @@ def oplaty():
     return render_template("admin/oplaty.html", active="oplaty", do_zaplaty=do_zaplaty, zaplacone=zaplacone,
                            przelewy=przelewy, f=f, rok=rok, lata=lata, rodzaje=RODZAJE_OPLAT, nazwy=NAZWY,
                            gmail_ok=bool(gmail.dane()), dzis=date.today().isoformat(), od=OD, fb=fb,
-                           do_przypisania=do_przypisania,
+                           do_przypisania=do_przypisania, sumy=sumy, razem=razem,
                            budynki=budynki_lista(),
                            suma_do=sum(p["kwota"] - p.get("wplacono", 0) for p in do_zaplaty),
                            po_terminie=sum(1 for p in do_zaplaty if p["status"] == "po_terminie"))

@@ -188,10 +188,20 @@ def pulpit():
     zajete = {u["lokal_id"] for u in aktywne}
     klienci_n = db.execute("SELECT count(*) FROM users WHERE role='klient' AND aktywny=1").fetchone()[0]
     przychod = sum(u["czynsz"] + u["oplaty"] for u in aktywne)
+    # czynsz i opłaty osobno — z ostatniego miesiąca naliczeń (media zmieniają się co miesiąc), inaczej z umów
+    ost = db.execute("SELECT max(okres_czynsz) FROM naliczenia").fetchone()[0]
+    if ost:
+        r = db.execute("SELECT sum(CASE WHEN p.tytul LIKE 'Czynsz%' THEN p.kwota ELSE 0 END), "
+                       "sum(CASE WHEN p.tytul LIKE 'Czynsz%' THEN 0 ELSE p.kwota END) FROM naliczenia_pozycje p "
+                       "JOIN naliczenia n ON n.id = p.naliczenie_id WHERE n.okres_czynsz=?", (ost,)).fetchone()
+        czynsz_m, oplaty_m = r[0] or 0, r[1] or 0
+    else:
+        czynsz_m, oplaty_m = sum(u["czynsz"] for u in aktywne), sum(u["oplaty"] for u in aktywne)
     return render_template(
         "admin/pulpit.html", active="pulpit",
         lokale_n=lokale_n, wolne_n=lokale_n - len(zajete), aktywne_n=len(aktywne),
-        klienci_n=klienci_n, przychod=przychod, konczace=konczace, przyszle=przyszle)
+        klienci_n=klienci_n, przychod=przychod, konczace=konczace, przyszle=przyszle,
+        czynsz_m=czynsz_m, oplaty_m=oplaty_m, okres_nal=ost)
 
 
 # ---------- lokale ----------

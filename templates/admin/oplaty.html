@@ -85,13 +85,36 @@
 <div class="placeholder"><strong>Wszystko zapłacone</strong><span>Nowe faktury z poczty i zaliczki na podatek pojawią się tutaj.</span></div>
 {% endif %}
 
-<h2>Zapłacone</h2>
+<h2>Opłaty w miesiącach</h2>
 <form class="toolbar" method="get">
   <input type="hidden" name="budynek" value="{{ fb }}">
   <select name="rok" aria-label="Rok" onchange="this.form.submit()">
     {% for r in lata %}<option value="{{ r }}" {% if r == rok %}selected{% endif %}>{{ r }}</option>{% endfor %}
   </select>
 </form>
+{% if sumy %}
+<div class="table-wrap"><table class="table">
+  <thead><tr><th>Miesiąc</th><th class="num">Woda</th><th class="num">Ciepło</th><th class="num">Śmieci</th>
+    {% if razem.inne %}<th class="num">Inne</th>{% endif %}<th class="num">Opłaty razem</th><th class="num">Zapłacono</th><th class="num">Podatek PIT-28</th></tr></thead>
+  <tbody>{% for m in sumy %}
+    <tr><td data-label="Miesiąc">{{ m.okres|okres }}</td>
+      <td data-label="Woda" class="num">{{ m.woda|zl if m.woda else '—' }}</td>
+      <td data-label="Ciepło" class="num">{{ m.cieplo|zl if m.cieplo else '—' }}</td>
+      <td data-label="Śmieci" class="num">{{ m.smieci|zl if m.smieci else '—' }}</td>
+      {% if razem.inne %}<td data-label="Inne" class="num">{{ m.inne|zl if m.inne else '—' }}</td>{% endif %}
+      <td data-label="Opłaty razem" class="num"><strong>{{ m.oplaty|zl }}</strong></td>
+      <td data-label="Zapłacono" class="num">{% if m.zaplacone < m.oplaty %}<span class="neg">{{ m.zaplacone|zl }}</span>{% else %}{{ m.zaplacone|zl }}{% endif %}</td>
+      <td data-label="Podatek" class="num">{{ m.podatek|zl if m.podatek else '—' }}</td></tr>
+  {% endfor %}</tbody>
+  <tfoot><tr><th>Razem {{ rok }}</th><th class="num">{{ razem.woda|zl }}</th><th class="num">{{ razem.cieplo|zl }}</th><th class="num">{{ razem.smieci|zl }}</th>
+    {% if razem.inne %}<th class="num">{{ razem.inne|zl }}</th>{% endif %}<th class="num">{{ razem.oplaty|zl }}</th><th class="num">{{ razem.zaplacone|zl }}</th><th class="num">{{ razem.podatek|zl }}</th></tr></tfoot>
+</table></div>
+<p class="muted small">Miesiąc = za który miesiąc jest opłata (zużycie). „Opłaty razem” bez podatku.</p>
+{% else %}
+<div class="placeholder"><strong>Brak opłat w {{ rok }}</strong></div>
+{% endif %}
+
+<h2>Zapłacone</h2>
 {% if zaplacone %}
 <div class="table-wrap"><table class="table">
   <thead><tr><th>Opłata</th><th>Za miesiąc</th><th>Zapłacono</th><th class="num">Kwota</th><th></th></tr></thead>
