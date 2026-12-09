@@ -374,6 +374,7 @@ def init_db():
                                 ("faktury", "termin", "TEXT"),
                                 ("faktury", "zaplacono", "TEXT"),
                                 ("faktury", "zaplata_zrodlo", "TEXT"),
+                                ("przelewy_poczta", "budynek_id", "INTEGER REFERENCES budynki(id)"),
                                 ("odczyty", "zrodlo", "TEXT"),          # NULL = wpisany ręcznie, 'pomiar' = z pomiarów
                                 ("budynki", "nr_wodomierza", "TEXT"),   # liczniki główne budynku
                                 ("budynki", "nr_cieplomierza", "TEXT"),

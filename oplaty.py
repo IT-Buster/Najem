@@ -65,12 +65,12 @@ def pozycje(rok=None):
     for f in db.execute("SELECT * FROM faktury WHERE okres>=? ORDER BY okres, rodzaj", (OD,)):
         termin = _termin_faktury(f)
         wynik.append({"typ": "faktura", "id": f["id"], "rodzaj": f["rodzaj"], "okres": f["okres"],
-                      "opis": f["numer"], "budynek": nazwy_b.get(f["budynek_id"]), "kwota": f["kwota"],
+                      "opis": f["numer"], "budynek": nazwy_b.get(f["budynek_id"]), "budynek_id": f["budynek_id"], "kwota": f["kwota"],
                       "termin": termin, "termin_wpisany": bool(f["termin"]), "zaplacono": f["zaplacono"],
                       "zrodlo": f["zaplata_zrodlo"], "status": _status(f["zaplacono"], termin, dzis)})
     for o in db.execute("SELECT * FROM oplaty WHERE okres>=? ORDER BY okres, rodzaj", (OD,)):
         wynik.append({"typ": "oplata", "id": o["id"], "rodzaj": o["rodzaj"], "okres": o["okres"],
-                      "opis": o["opis"] or "", "budynek": nazwy_b.get(o["budynek_id"]), "kwota": o["kwota"],
+                      "opis": o["opis"] or "", "budynek": nazwy_b.get(o["budynek_id"]), "budynek_id": o["budynek_id"], "kwota": o["kwota"],
                       "termin": o["termin"], "termin_wpisany": True, "zaplacono": o["zaplacono"],
                       "zrodlo": o["zaplata_zrodlo"], "status": _status(o["zaplacono"], o["termin"], dzis)})
     import podatek
@@ -81,7 +81,7 @@ def pozycje(rok=None):
                 continue
             zapl = max((w["data"] for w in m["wplaty"]), default=None) if m["stan"] == "zaplacony" else None
             wynik.append({"typ": "podatek", "id": m["okres"], "rodzaj": "podatek", "okres": m["okres"],
-                          "opis": "zaliczka za " + fmt_okres(m["okres"]), "budynek": None,
+                          "opis": "zaliczka za " + fmt_okres(m["okres"]), "budynek": None, "budynek_id": None,
                           "kwota": m["podatek"], "wplacono": m["wplacono"], "termin": m["termin"],
                           "termin_wpisany": True, "zaplacono": zapl,
                           "zrodlo": "; ".join(w["uwagi"] for w in m["wplaty"] if w["uwagi"]) or None,
@@ -96,20 +96,64 @@ def _rok():
     return r if r and 2000 <= r <= 2100 else date.today().year
 
 
+def _budynek_przelewu(db, rodzaj, dopasowano):
+    """Budynek przelewu: z dopasowanej faktury/opłaty, a dla wody i ciepła — z ostatniej faktury tego rodzaju."""
+    if dopasowano and dopasowano.split(":")[0] in ("faktury", "oplaty"):
+        t, i = dopasowano.split(":")
+        r = db.execute(f"SELECT budynek_id FROM {t} WHERE id=?", (int(i),)).fetchone()
+        if r and r[0]:
+            return r[0]
+    if rodzaj in ("woda", "cieplo"):
+        r = db.execute("SELECT budynek_id FROM faktury WHERE rodzaj=? AND budynek_id IS NOT NULL "
+                       "ORDER BY okres DESC LIMIT 1", (rodzaj,)).fetchone()
+        return r[0] if r else None
+    return None
+
+
+def _uzupelnij_budynki():
+    db = get_db()
+    rows = db.execute("SELECT id, rodzaj, dopasowano FROM przelewy_poczta WHERE budynek_id IS NULL "
+                      "AND odbiorca IS NOT NULL AND (rodzaj IN ('woda','cieplo','smieci') OR dopasowano IS NOT NULL)").fetchall()
+    for r in rows:
+        b = _budynek_przelewu(db, r["rodzaj"], r["dopasowano"])
+        if b:
+            db.execute("UPDATE przelewy_poczta SET budynek_id=? WHERE id=?", (b, r["id"]))
+    if rows:
+        db.commit()
+
+
+def _filtr_budynku():
+    """'' = wszystkie, '0' = bez budynku (podatek), '<id>' = budynek."""
+    b = request.values.get("budynek", "")
+    return b if b == "0" or b.isdigit() else ""
+
+
+def _pasuje(bid, filtr):
+    if not filtr:
+        return True
+    if filtr == "0":
+        return not bid
+    return bid == int(filtr)
+
+
 @bp.get("/oplaty")
 def oplaty():
     rok = _rok()
-    wszystkie = pozycje()
+    fb = _filtr_budynku()
+    _uzupelnij_budynki()
+    wszystkie = [p for p in pozycje() if _pasuje(p["budynek_id"], fb)]
     do_zaplaty = [p for p in wszystkie if p["status"] != "zaplacone"]
-    zaplacone = sorted((p for p in pozycje(rok) if p["status"] == "zaplacone"),
+    zaplacone = sorted((p for p in pozycje(rok) if p["status"] == "zaplacone" and _pasuje(p["budynek_id"], fb)),
                        key=lambda p: p["zaplacono"], reverse=True)
-    przelewy = get_db().execute("SELECT * FROM przelewy_poczta WHERE odbiorca IS NOT NULL "
-                                "ORDER BY data DESC, id DESC LIMIT 30").fetchall()
+    przelewy = [z for z in get_db().execute("SELECT * FROM przelewy_poczta WHERE odbiorca IS NOT NULL "
+                                            "ORDER BY data DESC, id DESC LIMIT 60").fetchall()
+                if _pasuje(z["budynek_id"], fb)][:30]
     f = Form({"rodzaj": "smieci", "okres": date.today().strftime("%Y-%m")})
     lata = list(range(date.today().year, int(OD[:4]) - 1, -1))
     return render_template("admin/oplaty.html", active="oplaty", do_zaplaty=do_zaplaty, zaplacone=zaplacone,
                            przelewy=przelewy, f=f, rok=rok, lata=lata, rodzaje=RODZAJE_OPLAT, nazwy=NAZWY,
-                           gmail_ok=bool(gmail.dane()), dzis=date.today().isoformat(), od=OD,
+                           gmail_ok=bool(gmail.dane()), dzis=date.today().isoformat(), od=OD, fb=fb,
+                           budynki=budynki_lista(),
                            suma_do=sum(p["kwota"] - p.get("wplacono", 0) for p in do_zaplaty),
                            po_terminie=sum(1 for p in do_zaplaty if p["status"] == "po_terminie"))
 
@@ -152,7 +196,7 @@ def oplaty_zaplac():
         flash(f"Zapłacono: {opis} ({data}).", "ok")
     else:
         flash("Nie znaleziono pozycji do zapłaty (może jest już zapłacona).", "err")
-    return redirect(url_for(".oplaty"))
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
 
 
 @bp.post("/oplaty/cofnij")
@@ -166,7 +210,7 @@ def oplaty_cofnij():
     elif typ == "podatek":
         flash("Wpłaty podatku usuwa się na stronie Podatek.", "err")
         return redirect(url_for(".podatek", rok=id_[:4]))
-    return redirect(url_for(".oplaty"))
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
 
 
 @bp.post("/oplaty/zaplac-do")
@@ -177,7 +221,7 @@ def oplaty_zaplac_do():
     data = f.date("data", "Data zapłaty")
     if not f.ok or not OKRES_RE.fullmatch(do or ""):
         flash("Podaj miesiąc (RRRR-MM) i datę.", "err")
-        return redirect(url_for(".oplaty"))
+        return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
     db = get_db()
     n = 0
     for tabela in ("faktury", "oplaty"):
@@ -185,7 +229,7 @@ def oplaty_zaplac_do():
                         "WHERE zaplacono IS NULL AND okres<=?", (data, do)).rowcount
     db.commit()
     flash(f"Oznaczono jako zapłacone: {n} faktur i opłat do {fmt_okres(do)} (podatek — osobno).", "ok")
-    return redirect(url_for(".oplaty"))
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
 
 
 @bp.post("/oplaty/dodaj")
@@ -203,7 +247,7 @@ def oplaty_dodaj():
         f.error("budynek_id", "Wybierz budynek.")
     if not f.ok:
         flash("Opłata nie została dodana: " + " ".join(f.errors.values()), "err")
-        return redirect(url_for(".oplaty"))
+        return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
     dane = dict(f.clean)
     n = 0
     miesiace = [okres]
@@ -221,7 +265,7 @@ def oplaty_dodaj():
         n += 1
     get_db().commit()
     flash(f"Dodano: {NAZWY[rodzaj].lower()} — {n} {'pozycja' if n == 1 else 'pozycji'}.", "ok")
-    return redirect(url_for(".oplaty"))
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
 
 
 @bp.post("/oplaty/<int:oid>/usun")
@@ -230,7 +274,7 @@ def oplaty_usun(oid):
     get_db().execute("DELETE FROM oplaty WHERE id=?", (oid,))
     get_db().commit()
     flash(f"Usunięto: {NAZWY[o['rodzaj']].lower()} za {fmt_okres(o['okres'])}.", "ok")
-    return redirect(url_for(".oplaty"))
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
 
 
 # ---------- potwierdzenia przelewów z Gmaila ----------
@@ -388,9 +432,9 @@ def skanuj(dni=400):
                     p["okres"] = None
                 wynik = dopasuj(p)
                 db.execute("INSERT INTO przelewy_poczta (msgid, bank, data, odbiorca, tytul, kwota, rodzaj, okres, "
-                           "dopasowano) VALUES (?,?,?,?,?,?,?,?,?)",
+                           "dopasowano, budynek_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
                            (msgid, bank, p["data"], p["odbiorca"], p["tytul"], p["kwota"], p["rodzaj"],
-                            p["okres"], wynik))
+                            p["okres"], wynik, _budynek_przelewu(db, p["rodzaj"], wynik)))
                 nowe += 1
                 dop += bool(wynik)
         db.commit()
@@ -410,9 +454,20 @@ def oplaty_poczta():
         nowe, dop = skanuj()
     except gmail.BladGmail as e:
         flash(str(e), "err")
-        return redirect(url_for(".oplaty"))
+        return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
     if nowe:
         flash(f"Nowe potwierdzenia przelewów: {nowe}, w tym dopasowane do opłat: {dop}.", "ok")
     else:
         flash("Brak nowych potwierdzeń przelewów w poczcie.", "ok")
-    return redirect(url_for(".oplaty"))
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
+
+
+@bp.post("/oplaty/przelew/<int:pid>/budynek")
+def oplaty_przelew_budynek(pid):
+    _get_or_404("przelewy_poczta", pid)
+    b = request.form.get("budynek_id", "")
+    bid = int(b) if b.isdigit() and get_db().execute("SELECT 1 FROM budynki WHERE id=?", (int(b),)).fetchone() else None
+    get_db().execute("UPDATE przelewy_poczta SET budynek_id=? WHERE id=?", (bid, pid))
+    get_db().commit()
+    flash("Zapisano budynek przelewu.", "ok")
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))

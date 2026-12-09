@@ -7,15 +7,24 @@
     <p class="muted">Woda, ciepło, śmieci i podatek · do zapłaty {{ suma_do|zl }}{% if po_terminie %} · <strong style="color:var(--danger)">po terminie: {{ po_terminie }}</strong>{% endif %}</p></div>
   {% if gmail_ok %}
   <form method="post" action="{{ url_for('zarzadca.oplaty_poczta') }}" class="inline">
-    {{ csrf() }}<button class="btn btn-primary" type="submit" title="Szuka potwierdzeń przelewów VeloBank i mBank w Gmailu">Sprawdź przelewy w poczcie</button>
+    {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}"><button class="btn btn-primary" type="submit" title="Szuka potwierdzeń przelewów VeloBank i mBank w Gmailu">Sprawdź przelewy w poczcie</button>
   </form>
   {% endif %}
 </div>
 
+<form class="toolbar" method="get">
+  <input type="hidden" name="rok" value="{{ rok }}">
+  <select name="budynek" aria-label="Budynek" onchange="this.form.submit()">
+    <option value="" {% if not fb %}selected{% endif %}>Wszystkie budynki</option>
+    {% for b in budynki %}<option value="{{ b.id }}" {% if fb == b.id|string %}selected{% endif %}>{{ b.nazwa }}</option>{% endfor %}
+    <option value="0" {% if fb == '0' %}selected{% endif %}>Bez budynku (podatek)</option>
+  </select>
+</form>
+
 <details class="panel-box add-box">
   <summary>+ Dodaj opłatę (śmieci, inna)</summary>
   <form method="post" action="{{ url_for('zarzadca.oplaty_dodaj') }}" class="form" novalidate autocomplete="off">
-    {{ csrf() }}
+    {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}">
     <div class="form-grid">
       {{ select(f, "rodzaj", "Rodzaj", rodzaje) }}
       {{ field(f, "okres", "Miesiąc", type="month", attrs="required") }}
@@ -43,12 +52,12 @@
       <td data-label="Kwota" class="num">{{ p.kwota|zl }}{% if p.wplacono %}<span class="line muted small">wpłacono {{ p.wplacono|zl }}</span>{% endif %}</td>
       <td data-label="Zapłata">
         <form method="post" action="{{ url_for('zarzadca.oplaty_zaplac') }}" class="inline">
-          {{ csrf() }}<input type="hidden" name="typ" value="{{ p.typ }}"><input type="hidden" name="id" value="{{ p.id }}">
+          {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}"><input type="hidden" name="typ" value="{{ p.typ }}"><input type="hidden" name="id" value="{{ p.id }}">
           <input type="date" name="data" value="{{ dzis }}" aria-label="Data zapłaty" required>
           <button class="btn" type="submit">Zapłacono</button></form>
         {% if p.typ == 'oplata' %}
         <form method="post" action="{{ url_for('zarzadca.oplaty_usun', oid=p.id) }}" class="inline" onsubmit="return confirm('Usunąć tę opłatę?')">
-          {{ csrf() }}<button class="linkbtn danger" type="submit">Usuń</button></form>{% endif %}
+          {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}"><button class="linkbtn danger" type="submit">Usuń</button></form>{% endif %}
       </td>
     </tr>
   {% endfor %}</tbody>
@@ -56,7 +65,7 @@
 <details class="panel-box add-box">
   <summary>Oznacz hurtem jako zapłacone</summary>
   <form method="post" action="{{ url_for('zarzadca.oplaty_zaplac_do') }}" class="form" novalidate>
-    {{ csrf() }}
+    {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}">
     <p class="muted small">Wszystkie faktury mediów i opłaty za miesiące do wybranego włącznie (np. zapłacone przed korzystaniem z tej strony). Podatek oznacza się osobno.</p>
     <div class="form-grid">
       <label class="field"><span>Do miesiąca</span><input type="month" name="do" required></label>
@@ -71,6 +80,7 @@
 
 <h2>Zapłacone</h2>
 <form class="toolbar" method="get">
+  <input type="hidden" name="budynek" value="{{ fb }}">
   <select name="rok" aria-label="Rok" onchange="this.form.submit()">
     {% for r in lata %}<option value="{{ r }}" {% if r == rok %}selected{% endif %}>{{ r }}</option>{% endfor %}
   </select>
@@ -88,7 +98,7 @@
       <td data-label="">
         {% if p.typ == 'podatek' %}<a class="small" href="{{ url_for('zarzadca.podatek', rok=p.okres[:4]) }}">Podatek</a>
         {% else %}<form method="post" action="{{ url_for('zarzadca.oplaty_cofnij') }}" class="inline" onsubmit="return confirm('Cofnąć oznaczenie zapłaty?')">
-          {{ csrf() }}<input type="hidden" name="typ" value="{{ p.typ }}"><input type="hidden" name="id" value="{{ p.id }}">
+          {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}"><input type="hidden" name="typ" value="{{ p.typ }}"><input type="hidden" name="id" value="{{ p.id }}">
           <button class="linkbtn" type="submit">Cofnij</button></form>{% endif %}
       </td>
     </tr>
@@ -101,7 +111,7 @@
 {% if przelewy %}
 <h2>Przelewy z poczty</h2>
 <div class="table-wrap"><table class="table">
-  <thead><tr><th>Odbiorca</th><th>Data</th><th class="num">Kwota</th><th>Dopasowanie</th></tr></thead>
+  <thead><tr><th>Odbiorca</th><th>Data</th><th class="num">Kwota</th><th>Dopasowanie</th><th>Budynek</th></tr></thead>
   <tbody>{% for z in przelewy %}
     <tr>
       <td data-label="Odbiorca"><strong>{{ z.odbiorca }}</strong><span class="line muted small">{{ z.bank }}{% if z.tytul %} · {{ z.tytul }}{% endif %}</span></td>
@@ -110,6 +120,13 @@
       <td data-label="Dopasowanie">{% if z.dopasowano %}<span class="badge badge-aktywna">{{ nazwy.get(z.rodzaj, z.rodzaj) }}{% if z.okres %} {{ z.okres|okres }}{% endif %}</span>
         {% elif z.rodzaj %}<span class="badge badge-konczy" title="Nie znaleziono niezapłaconej pozycji z tą kwotą">{{ nazwy.get(z.rodzaj, z.rodzaj) }} — brak pozycji</span>
         {% else %}<span class="muted small">inny przelew</span>{% endif %}</td>
+      <td data-label="Budynek">
+        <form method="post" action="{{ url_for('zarzadca.oplaty_przelew_budynek', pid=z.id) }}" class="inline">
+          {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}">
+          <select name="budynek_id" aria-label="Budynek przelewu" onchange="this.form.submit()">
+            <option value="">— nie przypisano —</option>
+            {% for b in budynki %}<option value="{{ b.id }}" {% if z.budynek_id == b.id %}selected{% endif %}>{{ b.nazwa }}</option>{% endfor %}
+          </select><noscript><button class="linkbtn" type="submit">Zapisz</button></noscript></form></td>
     </tr>
   {% endfor %}</tbody>
 </table></div>
