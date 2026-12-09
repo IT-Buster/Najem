@@ -57,6 +57,11 @@ for nr, pw, pk, pt, _, _ in LOKALE:
                   rodzaj="mieszkanie" if pk > 1 else "kawalerka", powierzchnia=pw, pokoje=pk, pietro=pt,
                   nr_wodomierza=f"W-{1000 + int(nr)}", nr_cieplomierza=f"C-{2000 + int(nr)}", budynek_id=bid,
                   wyposazenie="Lodówka\nPralka\nKuchenka indukcyjna\nSzafa")
+bid2 = ins("budynki", nazwa="Klonowa 8", ulica="ul. Klonowa 8", kod="00-952", miasto="Przykładowo",
+           uwagi="Drugi budynek przykładowy — dane fikcyjne (bez rozliczania mediów).")
+for nr, pw in (("1", 44.0), ("2", 51.5)):
+    ins("lokale", nazwa=f"Klonowa 8/{nr}", ulica="ul. Klonowa 8", nr_lokalu=nr, kod="00-952", miasto="Przykładowo",
+        rodzaj="mieszkanie", powierzchnia=pw, pokoje=2, pietro="parter" if nr == "1" else "1 piętro", budynek_id=bid2)
 kaw = ins("lokale", nazwa="Kawalerka Centrum", ulica="ul. Słoneczna 12", nr_lokalu="8", kod="00-951", miasto="Przykładowo",
           rodzaj="kawalerka", powierzchnia=27.0, pokoje=1, pietro="3 z 4", opis="Lokal z ryczałtem za media (bez budynku).")
 
@@ -110,6 +115,16 @@ while okres <= biez:
     ins("faktury", budynek_id=bid, rodzaj="cieplo", numer=f"CIE/{okres.replace('-', '/')}", okres=okres,
         data=R.nastepny(okres) + "-08", zuzycie=fc, kwota=round((fc * 112.30 + 128.40) * 100), oplata_stala=12840)
     okres = R.nastepny(okres)
+# ---------- opłaty do zapłaty: śmieci, zapłacone faktury, wpłaty podatku ----------
+okres = start
+while okres <= biez:
+    for b, kw in ((bid, 21000), (bid2, 14000)):
+        ins("oplaty", rodzaj="smieci", okres=okres, opis="Opłata za odpady (fikcyjna)", kwota=kw,
+            termin=okres + "-15", budynek_id=b, zaplacono=okres + "-12" if okres < R.przesun(biez, -1) else None,
+            zaplata_zrodlo="oznaczono ręcznie" if okres < R.przesun(biez, -1) else None)
+    okres = R.nastepny(okres)
+db.execute("UPDATE faktury SET zaplacono=date(data, '+10 days'), zaplata_zrodlo='oznaczono ręcznie' "
+           "WHERE okres < ?", (R.przesun(biez, -2),))
 db.commit()
 db.close()
 
@@ -131,5 +146,16 @@ with app.test_request_context():
                              (u["id"], R.termin(u, okres), kw, "przelew"))
         baza.commit()
         okres = R.nastepny(okres)
+
+# wpłaty zaliczek na podatek (bez dwóch ostatnich miesięcy — widać je w „Opłaty do zapłaty”)
+with app.test_request_context():
+    import podatek
+    baza = R.get_db()
+    for rok in sorted({int(start[:4]), dzis.year}):
+        for m in podatek.zestawienie(rok)["miesiace"]:
+            if m["podatek"] > 0 and start <= m["okres"] < R.przesun(biez, -2):
+                baza.execute("INSERT INTO podatek_wplaty (okres, data, kwota, uwagi) VALUES (?,?,?,?)",
+                             (m["okres"], m["termin"][:8] + "18", m["podatek"], "przelew"))
+    baza.commit()
 
 print(f"Gotowe: {cel}\nKonta: admin / jan.kowalski / marta.zawadzka / piotr.sikorski / ewa.zielinska, hasło: {HASLO}")
