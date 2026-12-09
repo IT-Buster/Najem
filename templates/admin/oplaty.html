@@ -21,6 +21,13 @@
   </select>
 </form>
 
+<form method="post" action="{{ url_for('zarzadca.oplaty_wyciag') }}" enctype="multipart/form-data" class="toolbar">
+  {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}">
+  <label class="muted small" for="pliki">Wyciąg z banku (CSV, VeloBank / mBank):</label>
+  <input type="file" id="pliki" name="pliki" accept=".csv,text/csv" multiple required>
+  <button class="btn" type="submit">Wgraj wyciąg</button>
+</form>
+
 <details class="panel-box add-box">
   <summary>+ Dodaj opłatę (śmieci, inna)</summary>
   <form method="post" action="{{ url_for('zarzadca.oplaty_dodaj') }}" class="form" novalidate autocomplete="off">
@@ -109,7 +116,8 @@
 {% endif %}
 
 {% if przelewy %}
-<h2>Przelewy z poczty</h2>
+<h2>Przelewy z banku</h2>
+<p class="muted small">Z poczty (potwierdzenia) i z wgranych wyciągów — tylko przelewy za opłaty.</p>
 <div class="table-wrap"><table class="table">
   <thead><tr><th>Odbiorca</th><th>Data</th><th class="num">Kwota</th><th>Dopasowanie</th><th>Budynek</th></tr></thead>
   <tbody>{% for z in przelewy %}
@@ -118,8 +126,14 @@
       <td data-label="Data">{{ z.data|data }}</td>
       <td data-label="Kwota" class="num">{{ z.kwota|zl if z.kwota is not none else '—' }}</td>
       <td data-label="Dopasowanie">{% if z.dopasowano %}<span class="badge badge-aktywna">{{ nazwy.get(z.rodzaj, z.rodzaj) }}{% if z.okres %} {{ z.okres|okres }}{% endif %}</span>
-        {% elif z.rodzaj %}<span class="badge badge-konczy" title="Nie znaleziono niezapłaconej pozycji z tą kwotą">{{ nazwy.get(z.rodzaj, z.rodzaj) }} — brak pozycji</span>
-        {% else %}<span class="muted small">inny przelew</span>{% endif %}</td>
+        {% else %}{% if z.rodzaj %}<span class="badge badge-konczy" title="Nie znaleziono niezapłaconej pozycji z tą kwotą">{{ nazwy.get(z.rodzaj, z.rodzaj) }} — nie dopasowano</span>
+        {% else %}<span class="muted small">inny przelew</span>{% endif %}
+        {% set opcje = do_przypisania|selectattr('rodzaj', 'equalto', z.rodzaj)|list if z.rodzaj else do_przypisania %}
+        {% if opcje %}<form method="post" action="{{ url_for('zarzadca.oplaty_przelew_przypisz', pid=z.id) }}" class="inline">
+          {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}">
+          <select name="pozycja" aria-label="Przypisz do" required><option value="">Przypisz do…</option>
+            {% for p in opcje %}<option value="{{ p.typ }}:{{ p.id }}">{{ nazwy[p.rodzaj] }} {{ p.okres|okres }} — {{ (p.kwota - (p.wplacono or 0))|zl }}{% if p.budynek %} ({{ p.budynek }}){% endif %}</option>{% endfor %}
+          </select><button class="linkbtn" type="submit">Przypisz</button></form>{% endif %}{% endif %}</td>
       <td data-label="Budynek">
         <form method="post" action="{{ url_for('zarzadca.oplaty_przelew_budynek', pid=z.id) }}" class="inline">
           {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}">

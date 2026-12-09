@@ -145,6 +145,7 @@ def oplaty():
     do_zaplaty = [p for p in wszystkie if p["status"] != "zaplacone"]
     zaplacone = sorted((p for p in pozycje(rok) if p["status"] == "zaplacone" and _pasuje(p["budynek_id"], fb)),
                        key=lambda p: p["zaplacono"], reverse=True)
+    do_przypisania = [p for p in pozycje() if p["status"] != "zaplacone"]
     przelewy = [z for z in get_db().execute("SELECT * FROM przelewy_poczta WHERE odbiorca IS NOT NULL "
                                             "ORDER BY data DESC, id DESC LIMIT 60").fetchall()
                 if _pasuje(z["budynek_id"], fb)][:30]
@@ -153,6 +154,7 @@ def oplaty():
     return render_template("admin/oplaty.html", active="oplaty", do_zaplaty=do_zaplaty, zaplacone=zaplacone,
                            przelewy=przelewy, f=f, rok=rok, lata=lata, rodzaje=RODZAJE_OPLAT, nazwy=NAZWY,
                            gmail_ok=bool(gmail.dane()), dzis=date.today().isoformat(), od=OD, fb=fb,
+                           do_przypisania=do_przypisania,
                            budynki=budynki_lista(),
                            suma_do=sum(p["kwota"] - p.get("wplacono", 0) for p in do_zaplaty),
                            po_terminie=sum(1 for p in do_zaplaty if p["status"] == "po_terminie"))
@@ -351,32 +353,6 @@ def parsuj_mbank(msg):
             "symbol": _pole(t, "Symbol"), "okres": okres}
 
 
-def dopasuj(p):
-    """Oznacza zapłatę pozycji pasującej do przelewu p. Zwraca 'tabela:id' albo None."""
-    db = get_db()
-    zrodlo = f"potwierdzenie {p['bank']} z {p['data']}"
-    if not p["kwota"]:
-        return None
-    if p["rodzaj"] in ("woda", "cieplo"):
-        r = db.execute("SELECT id FROM faktury WHERE rodzaj=? AND kwota=? AND zaplacono IS NULL "
-                       "AND (data IS NULL OR data<=?) ORDER BY okres LIMIT 1",
-                       (p["rodzaj"], p["kwota"], p["data"])).fetchone()
-        if r and _oznacz("faktura", r["id"], p["data"], zrodlo):
-            return f"faktury:{r['id']}"
-    elif p["rodzaj"] == "smieci":
-        r = db.execute("SELECT id FROM oplaty WHERE rodzaj='smieci' AND kwota=? AND zaplacono IS NULL "
-                       "ORDER BY okres LIMIT 1", (p["kwota"],)).fetchone()
-        if r and _oznacz("oplata", r["id"], p["data"], zrodlo):
-            return f"oplaty:{r['id']}"
-    elif p["rodzaj"] == "podatek" and p.get("okres"):
-        r = db.execute("SELECT id FROM podatek_wplaty WHERE okres=? AND kwota=?", (p["okres"], p["kwota"])).fetchone()
-        if r is None:
-            r = {"id": _insert("podatek_wplaty", {"okres": p["okres"], "data": p["data"], "kwota": p["kwota"],
-                                                    "uwagi": zrodlo})}
-        return f"podatek_wplaty:{r['id']}"
-    return None
-
-
 def _foldery(imap):
     """Folder „Wszystkie”, a gdy ukryty w IMAP — Odebrane i wszystkie etykiety."""
     w = gmail._wszystkie(imap)
@@ -427,10 +403,15 @@ def skanuj(dni=400):
                     db.execute("INSERT INTO przelewy_poczta (msgid, bank, data) VALUES (?,?,?)",
                                (msgid, bank, _data_maila(msg)))
                     continue
-                p["rodzaj"] = klasyfikuj(p["odbiorca"], p["tytul"], p["symbol"])
+                # to samo dopasowanie co dla wyciągów CSV (numer faktury w tytule, tolerancja, mObywatel, odpady)
+                t = {"data": p["data"], "kwota": -(p["kwota"] or 0), "kontrahent": p["odbiorca"] or "",
+                     "tytul": (p["tytul"] or "") + (f" {p['okres'][2:4]}M{p['okres'][5:7]}" if p.get("okres") else ""),
+                     "opis": p.get("symbol") or ""}
+                rodzaj = _rodzaj_przelewu(t) or klasyfikuj(p["odbiorca"], p["tytul"], p["symbol"])
+                wynik = _dopasuj_wyciag(p["bank"], t, rodzaj) if p["kwota"] and rodzaj else None
+                p["rodzaj"] = "smieci" if rodzaj == "mobywatel" and wynik else (None if rodzaj == "mobywatel" else rodzaj)
                 if p["rodzaj"] != "podatek":
                     p["okres"] = None
-                wynik = dopasuj(p)
                 db.execute("INSERT INTO przelewy_poczta (msgid, bank, data, odbiorca, tytul, kwota, rodzaj, okres, "
                            "dopasowano, budynek_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
                            (msgid, bank, p["data"], p["odbiorca"], p["tytul"], p["kwota"], p["rodzaj"],
@@ -470,4 +451,242 @@ def oplaty_przelew_budynek(pid):
     get_db().execute("UPDATE przelewy_poczta SET budynek_id=? WHERE id=?", (bid, pid))
     get_db().commit()
     flash("Zapisano budynek przelewu.", "ok")
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
+
+
+# ---------- wyciągi CSV (VeloBank, mBank) ----------
+# Z wyciągu zapisywane są tylko przelewy dotyczące opłat (OPEC, MWiO, PIT-28, odpady, mObywatel);
+# reszta historii rachunku nie jest nigdzie zapamiętywana. Plik nie jest przechowywany.
+TOLERANCJA = 1000                  # gr — przelew „na konto” dopasowany do faktury, gdy różnica ≤ 10 zł …
+TOLERANCJA_PROC = 0.10             # … albo ≤ 10% kwoty faktury
+
+
+class BladWyciagu(Exception):
+    pass
+
+
+def _bez_ogonkow(s):
+    tr = str.maketrans("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ", "acelnoszzACELNOSZZ")
+    return (s or "").translate(tr).lower()
+
+
+def _kwota_csv(s):
+    s = re.sub(r"[\s\xa0']", "", s or "").replace("PLN", "")
+    if "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    try:
+        return int(round(float(s) * 100))
+    except ValueError:
+        return None
+
+
+def czytaj_wyciag(dane):
+    """bytes pliku CSV → (bank, [ {data, kwota, kontrahent, tytul, opis} ]) — VeloBank (,) i mBank (;)."""
+    for kod in ("utf-8-sig", "cp1250"):
+        try:
+            txt = dane.decode(kod)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        raise BladWyciagu("Nie umiem odczytać kodowania pliku.")
+    linie = [l.rstrip() for l in txt.splitlines()]
+    nr = next((i for i, l in enumerate(linie)
+               if "data ksi" in _bez_ogonkow(l) and "kwota" in _bez_ogonkow(l)), None)
+    if nr is None:
+        raise BladWyciagu("To nie wygląda na historię rachunku (brak kolumn „Data księgowania” i „Kwota”).")
+    sep = ";" if linie[nr].count(";") > linie[nr].count(",") else ","
+    bank = "mBank" if sep == ";" or "mbank" in _bez_ogonkow(txt[:600]) else "VeloBank"
+    import csv as _csv
+    wiersze = list(_csv.reader(io.StringIO("\n".join(linie[nr:])), delimiter=sep))
+    nag = [re.sub(r"[^a-z/ ]", "", _bez_ogonkow(h)).strip() for h in wiersze[0]]
+
+    def kol(*nazwy):
+        for n in nazwy:
+            if n in nag:
+                return nag.index(n)
+        return None
+    def kol(*nazwy):                               # nazwa kolumny albo jej początek (np. uszkodzone ogonki)
+        for n in nazwy:
+            for i, h in enumerate(nag):
+                if h == n or (len(n) > 4 and h.startswith(n)):
+                    return i
+        return None
+    k_data, k_kw = kol("data operacji", "data ksi"), kol("kwota")
+    k_kon = kol("dane kontrahenta", "nadawca/odbiorca", "odbiorca", "kontrahent")
+    k_tyt, k_opis = kol("tytul operacji", "tytu"), kol("rodzaj operacji", "opis operacji")
+    if k_data is None or k_kw is None:
+        raise BladWyciagu("Brak kolumny z datą albo kwotą.")
+    wynik = []
+    for w in wiersze[1:]:
+        if len(w) <= max(k_data, k_kw) or not re.match(r"\d{4}-\d{2}-\d{2}", w[k_data].strip()):
+            continue
+        g = lambda k: (w[k].strip().strip('"') if k is not None and k < len(w) else "")  # noqa: E731
+        wynik.append({"data": w[k_data].strip()[:10], "kwota": _kwota_csv(w[k_kw]),
+                      "kontrahent": g(k_kon), "tytul": g(k_tyt), "opis": g(k_opis)})
+    return bank, wynik
+
+
+def _rodzaj_przelewu(t):
+    s = _bez_ogonkow(f"{t['kontrahent']} {t['tytul']} {t['opis']}")
+    if "pit-28" in s or "pit28" in s:
+        return "podatek"
+    if "opec" in s:
+        return "cieplo"
+    if "mwio" in s or "wodoci" in s:
+        return "woda"
+    if "odpad" in s or "smieci" in s:
+        return "smieci"
+    if "mobywatel" in s:
+        return "mobywatel"            # śmieci albo podatek od nieruchomości — rozstrzyga kwota
+    return None
+
+
+def _norm_nr(s):
+    return re.sub(r"[^0-9a-z]", "", _bez_ogonkow(s))
+
+
+def _zl(gr):
+    return f"{gr / 100:,.2f}".replace(",", " ").replace(".", ",") + " zł"
+
+
+def _opis_zaplaty(bank, data, kwota, nalezne):
+    o = f"wyciąg {bank} {data}: {_zl(kwota)}"
+    if nalezne is not None and kwota != nalezne:
+        o += f" — {'niedopłata' if kwota < nalezne else 'nadpłata'} {_zl(abs(nalezne - kwota))}"
+    return o
+
+
+def _przesun(okres, n):
+    r, m = int(okres[:4]), int(okres[5:7]) - 1 + n
+    return f"{r + m // 12}-{m % 12 + 1:02d}"
+
+
+def _dopasuj_wyciag(bank, t, rodzaj):
+    """Oznacza zapłatę pozycji pasującej do przelewu z wyciągu. Zwraca 'tabela:id' (także gdy już była oznaczona)."""
+    db = get_db()
+    kw, data, mies = -t["kwota"], t["data"], t["data"][:7]
+    tekst = f"{t['kontrahent']} {t['tytul']}"
+    if rodzaj == "podatek":
+        m = re.search(r"(\d{2})M(\d{2})", tekst)
+        if not m:
+            return None
+        okres = f"20{m.group(1)}-{m.group(2)}"
+        r = db.execute("SELECT id FROM podatek_wplaty WHERE okres=? AND kwota=?", (okres, kw)).fetchone()
+        rid = r["id"] if r else _insert("podatek_wplaty", {"okres": okres, "data": data, "kwota": kw,
+                                                            "uwagi": f"wyciąg {bank}"})
+        return f"podatek_wplaty:{rid}"
+    if rodzaj in ("woda", "cieplo"):
+        faktury = db.execute("SELECT * FROM faktury WHERE rodzaj=? ORDER BY okres", (rodzaj,)).fetchall()
+        tn = _norm_nr(t["tytul"])
+        f = next((f for f in faktury if len(_norm_nr(f["numer"])) >= 8 and _norm_nr(f["numer"]) in tn), None)
+        if f is None:                                      # przelew już oznaczony wcześniej (ponowny import)
+            f = next((f for f in faktury if f["zaplacono"] == data
+                      and (f["kwota"] == kw or _zl(kw) in (f["zaplata_zrodlo"] or ""))), None)
+        if f is None:                                      # przelew „na konto”: faktury z ostatnich 4 miesięcy
+            od_mies = _przesun(mies, -4)
+            wolne = [f for f in faktury if f["zaplacono"] is None and od_mies <= f["okres"] <= mies]
+            mt = re.search(r"(\d{2})[/_.-](20\d{2})", t["tytul"])           # np. „RS//08/2026”
+            if mt:
+                wolne.sort(key=lambda f: f["okres"] != f"{mt.group(2)}-{mt.group(1)}")
+            f = next((f for f in wolne if f["kwota"] == kw), None) or next(
+                (f for f in wolne if abs(f["kwota"] - kw) <= max(TOLERANCJA, f["kwota"] * TOLERANCJA_PROC)), None)
+        if f is None:
+            return None
+        if f["zaplacono"] is None:
+            db.execute("UPDATE faktury SET zaplacono=?, zaplata_zrodlo=? WHERE id=?",
+                       (data, _opis_zaplaty(bank, data, kw, f["kwota"]), f["id"]))
+        return f"faktury:{f['id']}"
+    if rodzaj in ("smieci", "mobywatel"):
+        r = db.execute("SELECT id FROM oplaty WHERE rodzaj='smieci' AND kwota=? AND zaplacono=?", (kw, data)).fetchone()
+        if r is None:
+            r = db.execute("SELECT id FROM oplaty WHERE rodzaj='smieci' AND kwota=? AND zaplacono IS NULL "
+                           "AND okres<=? ORDER BY okres LIMIT 1", (kw, mies)).fetchone()
+            if r is None:
+                return None
+            db.execute("UPDATE oplaty SET zaplacono=?, zaplata_zrodlo=? WHERE id=?",
+                       (data, _opis_zaplaty(bank, data, kw, kw), r["id"]))
+        return f"oplaty:{r['id']}"
+    return None
+
+
+def importuj_wyciag(dane, nazwa=""):
+    """Wczytuje wyciąg CSV i oznacza zapłaty. Zwraca słownik z liczbami. Można wywołać także spoza strony."""
+    bank, transakcje = czytaj_wyciag(dane)
+    db = get_db()
+    licz = {"bank": bank, "operacji": len(transakcje), "oplat": 0, "dopasowane": 0, "nowe": 0}
+    powt = {}
+    for t in sorted(transakcje, key=lambda t: t["data"]):     # od najstarszej — kolejność zapłat
+        if not t["kwota"] or t["kwota"] >= 0:
+            continue
+        rodzaj = _rodzaj_przelewu(t)
+        if rodzaj is None:
+            continue                                         # zwykły wydatek — nie zapisujemy
+        licz["oplat"] += 1
+        klucz = f"csv:{bank}:{t['data']}:{t['kwota']}:{_norm_nr(t['kontrahent'] + t['tytul'])[:60]}"
+        powt[klucz] = powt.get(klucz, 0) + 1
+        klucz += f":{powt[klucz]}"
+        stary = db.execute("SELECT id, dopasowano FROM przelewy_poczta WHERE msgid=?", (klucz,)).fetchone()
+        if stary and stary["dopasowano"]:
+            licz["dopasowane"] += 1
+            continue
+        wynik = _dopasuj_wyciag(bank, t, rodzaj)
+        r_zapis = "smieci" if rodzaj == "mobywatel" and wynik else (None if rodzaj == "mobywatel" else rodzaj)
+        okres = None
+        if rodzaj == "podatek":
+            m = re.search(r"(\d{2})M(\d{2})", t["tytul"])
+            okres = f"20{m.group(1)}-{m.group(2)}" if m else None
+        if stary:
+            db.execute("UPDATE przelewy_poczta SET dopasowano=?, rodzaj=? WHERE id=?", (wynik, r_zapis, stary["id"]))
+        else:
+            db.execute("INSERT INTO przelewy_poczta (msgid, bank, data, odbiorca, tytul, kwota, rodzaj, okres, "
+                       "dopasowano, budynek_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (klucz, bank, t["data"], (t["kontrahent"] or t["opis"] or t["tytul"])[:200], t["tytul"][:200],
+                        -t["kwota"], r_zapis, okres, wynik, _budynek_przelewu(db, r_zapis, wynik)))
+            licz["nowe"] += 1
+        licz["dopasowane"] += bool(wynik)
+    db.commit()
+    return licz
+
+
+@bp.post("/oplaty/wyciag")
+def oplaty_wyciag():
+    pliki = [p for p in request.files.getlist("pliki") if p and p.filename]
+    if not pliki:
+        flash("Wybierz plik CSV z historią rachunku.", "err")
+        return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
+    for p in pliki:
+        try:
+            w = importuj_wyciag(p.read(), p.filename)
+        except BladWyciagu as e:
+            flash(f"{p.filename}: {e}", "err")
+            continue
+        flash(f"{p.filename} ({w['bank']}, {w['operacji']} operacji): przelewy za opłaty {w['oplat']}, "
+              f"dopasowane {w['dopasowane']}, do przypisania {w['oplat'] - w['dopasowane']}.", "ok")
+    return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
+
+
+@bp.post("/oplaty/przelew/<int:pid>/przypisz")
+def oplaty_przelew_przypisz(pid):
+    """Ręczne przypisanie przelewu (np. 900 zł „na konto” OPEC) do pozycji do zapłaty."""
+    z = _get_or_404("przelewy_poczta", pid)
+    typ, _, id_ = request.form.get("pozycja", "").partition(":")
+    db = get_db()
+    wynik = None
+    if typ in ("faktura", "oplata") and id_.isdigit():
+        tab = "faktury" if typ == "faktura" else "oplaty"
+        r = db.execute(f"SELECT * FROM {tab} WHERE id=? AND zaplacono IS NULL", (int(id_),)).fetchone()
+        if r:
+            db.execute(f"UPDATE {tab} SET zaplacono=?, zaplata_zrodlo=? WHERE id=?",
+                       (z["data"], _opis_zaplaty(z["bank"], z["data"], z["kwota"], r["kwota"]), r["id"]))
+            wynik = f"{tab}:{r['id']}"
+    elif typ == "podatek" and OKRES_RE.fullmatch(id_):
+        wynik = "podatek_wplaty:" + str(_insert("podatek_wplaty", {"okres": id_, "data": z["data"], "kwota": z["kwota"],
+                                                                 "uwagi": f"przelew {z['bank']} {z['data']}"}))
+    if wynik:
+        db.execute("UPDATE przelewy_poczta SET dopasowano=? WHERE id=?", (wynik, pid))
+        db.commit()
+        flash("Przypisano przelew.", "ok")
+    else:
+        flash("Wybierz pozycję do zapłaty.", "err")
     return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
