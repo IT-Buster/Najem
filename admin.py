@@ -197,8 +197,30 @@ def pulpit():
         czynsz_m, oplaty_m = r[0] or 0, r[1] or 0
     else:
         czynsz_m, oplaty_m = sum(u["czynsz"] for u in aktywne), sum(u["oplaty"] for u in aktywne)
+    # rozbicie na budynki: naliczone czynsz/opłaty i zużycie mediów z ostatniej faktury (z porównaniem r/r)
+    media = []
+    for b in db.execute("SELECT id, nazwa FROM budynki ORDER BY nazwa"):
+        w = {"nazwa": b["nazwa"], "id": b["id"], "czynsz": 0, "oplaty": 0}
+        if ost:
+            r = db.execute("SELECT sum(CASE WHEN p.tytul LIKE 'Czynsz%' THEN p.kwota ELSE 0 END), "
+                           "sum(CASE WHEN p.tytul LIKE 'Czynsz%' THEN 0 ELSE p.kwota END) FROM naliczenia_pozycje p "
+                           "JOIN naliczenia n ON n.id = p.naliczenie_id JOIN umowy u ON u.id = n.umowa_id "
+                           "JOIN lokale l ON l.id = u.lokal_id WHERE n.okres_czynsz=? AND l.budynek_id=?",
+                           (ost, b["id"])).fetchone()
+            w["czynsz"], w["oplaty"] = r[0] or 0, r[1] or 0
+        for rodzaj in ("woda", "cieplo"):
+            f = db.execute("SELECT okres, zuzycie, kwota FROM faktury WHERE budynek_id=? AND rodzaj=? "
+                           "ORDER BY okres DESC LIMIT 1", (b["id"], rodzaj)).fetchone()
+            if f:
+                rok_temu = f"{int(f['okres'][:4]) - 1}{f['okres'][4:]}"
+                p = db.execute("SELECT zuzycie FROM faktury WHERE budynek_id=? AND rodzaj=? AND okres=?",
+                               (b["id"], rodzaj, rok_temu)).fetchone()
+                w[rodzaj] = {"okres": f["okres"], "zuzycie": f["zuzycie"], "kwota": f["kwota"],
+                             "rok_temu": p["zuzycie"] if p else None}
+        if w["czynsz"] or w["oplaty"] or w.get("woda") or w.get("cieplo"):
+            media.append(w)
     return render_template(
-        "admin/pulpit.html", active="pulpit",
+        "admin/pulpit.html", active="pulpit", media=media,
         lokale_n=lokale_n, wolne_n=lokale_n - len(zajete), aktywne_n=len(aktywne),
         klienci_n=klienci_n, przychod=przychod, konczace=konczace, przyszle=przyszle,
         czynsz_m=czynsz_m, oplaty_m=oplaty_m, okres_nal=ost)

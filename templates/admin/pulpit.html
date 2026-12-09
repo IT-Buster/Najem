@@ -21,6 +21,29 @@
   <div class="stat stat-accent"><span>Opłaty (media, śmieci)</span><strong>{{ oplaty_m|zl }}</strong><small class="muted">razem z czynszem {{ (czynsz_m + oplaty_m)|zl }}</small></div>
 </div>
 
+{% if media %}
+<section class="panel-box">
+  <h2>Budynki: należności i media</h2>
+  <div class="table-wrap"><table class="table">
+    <thead><tr><th>Budynek</th><th class="num">Czynsz{% if okres_nal %} {{ okres_nal|okres }}{% endif %}</th><th class="num">Opłaty najemców</th>
+      <th class="num">Woda</th><th class="num">Ciepło</th></tr></thead>
+    <tbody>{% for b in media %}
+      <tr><td data-label="Budynek"><strong>{{ b.nazwa }}</strong></td>
+        <td data-label="Czynsz" class="num">{{ b.czynsz|zl if b.czynsz else '—' }}</td>
+        <td data-label="Opłaty najemców" class="num">{{ b.oplaty|zl if b.oplaty else '—' }}</td>
+        {% for rodzaj, jedn, mz in (('woda', 'm³', 2), ('cieplo', 'GJ', 3)) %}{% set m = b[rodzaj] if rodzaj in b else none %}
+        <td data-label="{{ 'Woda' if rodzaj == 'woda' else 'Ciepło' }}" class="num">{% if m %}
+          <strong>{{ m.zuzycie|liczba(mz) }} {{ jedn }}</strong> · {{ m.kwota|zl }}
+          <span class="line muted small">za {{ m.okres|okres }}{% if m.rok_temu is not none %} · rok temu {{ m.rok_temu|liczba(mz) }} {{ jedn }}
+            {%- if m.rok_temu %} ({{ '%+d'|format(((m.zuzycie - m.rok_temu) / m.rok_temu * 100)|round|int) }}%){% endif %}{% endif %}</span>
+        {% else %}—{% endif %}</td>{% endfor %}
+      </tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="muted small">Zużycie i koszt z ostatniej faktury budynku (<a href="{{ url_for('zarzadca.faktury') }}">Faktury mediów</a>); czynsz i opłaty — naliczone najemcom.</p>
+</section>
+{% endif %}
+
 <section class="panel-box">
   <h2>Umowy kończące się w ciągu 60 dni</h2>
   {% if konczace %}
