@@ -591,7 +591,7 @@ def czytaj_wyciag(dane):
     def kol(*nazwy):                               # nazwa kolumny albo jej początek (np. uszkodzone ogonki)
         for n in nazwy:
             for i, h in enumerate(nag):
-                if h == n or (len(n) > 4 and h.startswith(n)):
+                if h == n or (len(n) >= 4 and h.startswith(n)):
                     return i
         return None
     k_data, k_kw = kol("data operacji", "data ksi"), kol("kwota")
