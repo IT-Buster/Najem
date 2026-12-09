@@ -12,7 +12,10 @@ Podatek: zapłata to wpis w podatek_wplaty (ta sama tabela co na stronie Podatek
 import email
 import imaplib
 import io
+import json
+import os
 import re
+import subprocess
 from datetime import date, timedelta
 from email.policy import default as POLITYKA
 from email.utils import parsedate_to_datetime
@@ -166,7 +169,7 @@ def oplaty():
     lata = list(range(date.today().year, int(OD[:4]) - 1, -1))
     return render_template("admin/oplaty.html", active="oplaty", do_zaplaty=do_zaplaty, zaplacone=zaplacone,
                            przelewy=przelewy, f=f, rok=rok, lata=lata, rodzaje=RODZAJE_OPLAT, nazwy=NAZWY,
-                           gmail_ok=bool(gmail.dane()), dzis=date.today().isoformat(), od=OD, fb=fb,
+                           gmail_ok=bool(gmail.dane()), drive_ok=drive_ok(), dzis=date.today().isoformat(), od=OD, fb=fb,
                            do_przypisania=do_przypisania, sumy=sumy, razem=razem,
                            budynki=budynki_lista(),
                            suma_do=sum(p["kwota"] - p.get("wplacono", 0) for p in do_zaplaty),
@@ -442,17 +445,83 @@ def skanuj(dni=400):
     return nowe, dop
 
 
+# ---------- wyciągi CSV z Google Drive (folder Wyciagi) ----------
+# Dostęp przez rclone: zdalny dysk NAJEM_WYCIAGI (domyślnie „wyciagi:”) wskazujący folder Wyciagi —
+# najlepiej konto usługi Google z dostępem tylko do odczytu tego jednego folderu (docs/WYCIAGI-DRIVE.md).
+RCLONE = os.environ.get("RCLONE", "/workspace/bin/rclone")
+WYCIAGI = os.environ.get("NAJEM_WYCIAGI", "wyciagi:")
+
+
+def _rclone(*arg, timeout=60, tekst=True):
+    return subprocess.run([RCLONE, *arg], capture_output=True, timeout=timeout, text=tekst)
+
+
+def drive_ok():
+    if not os.path.exists(RCLONE):
+        return False
+    try:
+        r = _rclone("listremotes", timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return WYCIAGI.split(":")[0] + ":" in r.stdout.split()
+
+
+def skanuj_drive():
+    """Wczytuje nowe lub zmienione pliki CSV z folderu Wyciagi. Zwraca listę (nazwa, wynik|błąd)."""
+    r = _rclone("lsjson", WYCIAGI, "--files-only", "--no-mimetype", "--fast-list")
+    if r.returncode != 0:
+        raise BladWyciagu("Nie mogę odczytać folderu Wyciagi na Google Drive: "
+                          + (r.stderr.strip().splitlines() or ["?"])[-1][-200:])
+    db = get_db()
+    raport = []
+    for f in sorted(json.loads(r.stdout or "[]"), key=lambda f: f.get("ModTime", "")):
+        nazwa, fid, mod = f.get("Path") or f.get("Name"), f.get("ID") or f.get("Path"), f.get("ModTime", "")
+        if not nazwa.lower().endswith(".csv"):
+            continue                                   # PDF-y są zaszyfrowane — tylko CSV
+        stary = db.execute("SELECT zmieniony FROM wyciagi_pliki WHERE id=?", (fid,)).fetchone()
+        if stary and stary["zmieniony"] == mod:
+            continue
+        c = _rclone("cat", WYCIAGI.rstrip("/") + ("" if WYCIAGI.endswith(":") else "/") + nazwa, timeout=120, tekst=False)
+        if c.returncode != 0:
+            raport.append((nazwa, "nie udało się pobrać"))
+            continue
+        try:
+            w = importuj_wyciag(c.stdout, nazwa)
+            opis = f"{w['bank']}: przelewy za opłaty {w['oplat']}, dopasowane {w['dopasowane']}"
+        except BladWyciagu as e:
+            opis = str(e)
+        db.execute("INSERT OR REPLACE INTO wyciagi_pliki (id, nazwa, zmieniony, wynik) VALUES (?,?,?,?)",
+                   (fid, nazwa, mod, opis))
+        db.commit()
+        raport.append((nazwa, opis))
+    return raport
+
+
 @bp.post("/oplaty/poczta")
 def oplaty_poczta():
-    try:
-        nowe, dop = skanuj()
-    except gmail.BladGmail as e:
-        flash(str(e), "err")
-        return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
-    if nowe:
-        flash(f"Nowe potwierdzenia przelewów: {nowe}, w tym dopasowane do opłat: {dop}.", "ok")
-    else:
-        flash("Brak nowych potwierdzeń przelewów w poczcie.", "ok")
+    """Sprawdza potwierdzenia przelewów w Gmailu i wyciągi CSV w folderze Wyciagi na Google Drive."""
+    jest_cos = False
+    if gmail.dane():
+        jest_cos = True
+        try:
+            nowe, dop = skanuj()
+            flash(f"Poczta: nowe potwierdzenia przelewów {nowe}, dopasowane do opłat {dop}." if nowe
+                  else "Poczta: brak nowych potwierdzeń przelewów.", "ok")
+        except gmail.BladGmail as e:
+            flash(f"Poczta: {e}", "err")
+    if drive_ok():
+        jest_cos = True
+        try:
+            raport = skanuj_drive()
+            if raport:
+                for nazwa, opis in raport:
+                    flash(f"Drive / Wyciagi — {nazwa}: {opis}.", "ok")
+            else:
+                flash("Drive / Wyciagi: brak nowych wyciągów.", "ok")
+        except (BladWyciagu, subprocess.TimeoutExpired) as e:
+            flash(f"Drive / Wyciagi: {e}", "err")
+    if not jest_cos:
+        flash("Nie skonfigurowano ani Gmaila, ani folderu Wyciagi na Google Drive.", "err")
     return redirect(url_for(".oplaty", budynek=_filtr_budynku() or None))
 
 

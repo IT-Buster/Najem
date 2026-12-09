@@ -250,6 +250,11 @@ CREATE TABLE IF NOT EXISTS oplaty (
 );
 
 -- Potwierdzenia przelewów znalezione w poczcie (każdy e-mail raz)
+CREATE TABLE IF NOT EXISTS wyciagi_pliki (       -- pliki wyciągów już wczytane z Google Drive (folder Wyciagi)
+    id         TEXT PRIMARY KEY,                       -- ID pliku na Drive
+    nazwa      TEXT, zmieniony TEXT, wynik TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS przelewy_poczta (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     msgid      TEXT NOT NULL UNIQUE,

@@ -5,9 +5,9 @@
 <div class="page-head">
   <div><h1>Opłaty do zapłaty</h1>
     <p class="muted">Woda, ciepło, śmieci i podatek · do zapłaty {{ suma_do|zl }}{% if po_terminie %} · <strong style="color:var(--danger)">po terminie: {{ po_terminie }}</strong>{% endif %}</p></div>
-  {% if gmail_ok %}
+  {% if gmail_ok or drive_ok %}
   <form method="post" action="{{ url_for('zarzadca.oplaty_poczta') }}" class="inline">
-    {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}"><button class="btn btn-primary" type="submit" title="Szuka potwierdzeń przelewów VeloBank i mBank w Gmailu">Sprawdź przelewy w poczcie</button>
+    {{ csrf() }}<input type="hidden" name="budynek" value="{{ fb }}"><button class="btn btn-primary" type="submit" title="Potwierdzenia przelewów w Gmailu{{ ' i wyciągi CSV z folderu Wyciagi na Google Drive' if drive_ok }}">Sprawdź przelewy{{ ' (poczta i Drive)' if drive_ok and gmail_ok else (' na Drive' if drive_ok else ' w poczcie') }}</button>
   </form>
   {% endif %}
 </div>
