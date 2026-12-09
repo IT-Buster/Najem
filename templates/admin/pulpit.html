@@ -29,7 +29,7 @@
   <h2>Budynki: należności i media</h2>
   <div class="table-wrap"><table class="table">
     <thead><tr><th>Budynek</th><th class="num">Czynsz{% if okres_nal %} {{ okres_nal|okres }}{% endif %}</th><th class="num">Opłaty najemców</th>
-      <th class="num">Zebrane</th><th class="num">Woda</th><th class="num">Ciepło</th></tr></thead>
+      <th class="num">Zebrane</th><th class="num">Woda</th><th class="num">Ciepło</th><th class="num">Koszt właściciela</th></tr></thead>
     <tbody>{% for b in media %}
       <tr><td data-label="Budynek"><strong>{{ b.nazwa }}</strong></td>
         <td data-label="Czynsz" class="num">{{ b.czynsz|zl if b.czynsz else '—' }}</td>
@@ -43,10 +43,14 @@
           <span class="line muted small">za {{ m.okres|okres }}{% if m.rok_temu is not none %} · rok temu {{ m.rok_temu|liczba(mz) }} {{ jedn }}
             {%- if m.rok_temu %} ({{ '%+d'|format(((m.zuzycie - m.rok_temu) / m.rok_temu * 100)|round|int) }}%){% endif %}{% endif %}</span>
         {% else %}—{% endif %}</td>{% endfor %}
+        <td data-label="Koszt właściciela" class="num">{% if b.wlasciciel and b.wlasciciel.pozycje %}
+          <strong class="neg">{{ b.wlasciciel.suma|zl }}</strong><span class="line muted small">za {{ b.wlasciciel.okres|okres }}</span>
+          {% for p in b.wlasciciel.pozycje %}<span class="line small" title="{{ p.powod }}">{{ p.opis }}: {{ p.kwota|zl }} <span class="muted">({{ p.powod }})</span></span>{% endfor %}
+        {% else %}—{% endif %}</td>
       </tr>
     {% endfor %}</tbody>
   </table></div>
-  <p class="muted small">Zużycie i koszt z ostatniej faktury budynku (<a href="{{ url_for('zarzadca.faktury') }}">Faktury mediów</a>); czynsz i opłaty — naliczone najemcom; zebrane — wpłaty z datą w miesiącu {{ mies_zb|okres }} (sposób wg zapisu wpłaty).</p>
+  <p class="muted small">Zużycie i koszt z ostatniej faktury budynku (<a href="{{ url_for('zarzadca.faktury') }}">Faktury mediów</a>); czynsz i opłaty — naliczone najemcom; zebrane — wpłaty z datą w miesiącu {{ mies_zb|okres }} (sposób wg zapisu wpłaty). Koszt właściciela — woda i ciepło lokali, za które nikt nie dostał naliczenia (pustostany, mieszkanie bez naliczeń), oraz śmieci ponad naliczone najemcom.</p>
 </section>
 {% endif %}
 

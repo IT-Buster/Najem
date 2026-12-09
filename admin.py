@@ -176,6 +176,39 @@ JOIN users k ON k.id = u.najemca_id
 """
 
 
+def koszty_wlasciciela(budynek_id):
+    """Media, które pokrywa właściciel za ostatni miesiąc z fakturą: lokale bez naliczenia za ten miesiąc zużycia
+    (pustostany, umowy „tylko informacja” — np. mieszkanie zarządcy) oraz śmieci ponad naliczone najemcom."""
+    from rozliczenia import media_lokalu
+    db = get_db()
+    r = db.execute("SELECT max(okres) FROM faktury WHERE budynek_id=?", (budynek_id,)).fetchone()
+    om = r[0] if r else None
+    if not om:
+        return None
+    pozycje = []
+    for l in db.execute("SELECT * FROM lokale WHERE budynek_id=? ORDER BY nazwa", (budynek_id,)).fetchall():
+        if db.execute("SELECT 1 FROM naliczenia n JOIN umowy u ON u.id = n.umowa_id WHERE u.lokal_id=? AND n.okres_media=?",
+                      (l["id"], om)).fetchone():
+            continue                                              # media zapłaci najemca
+        info = db.execute("SELECT 1 FROM umowy WHERE lokal_id=? AND tylko_informacja=1 AND data_od<=? AND "
+                          "coalesce(rozwiazana_dnia, data_do, '9999-12-31')>=?", (l["id"], om + "-31", om + "-01")).fetchone()
+        poz, _uw = media_lokalu(l, om)
+        kw = sum(p[2] for p in poz)
+        if kw:
+            pozycje.append({"opis": l["nazwa"], "powod": "bez naliczeń (tylko informacja)" if info else "pustostan",
+                            "kwota": kw})
+    deklaracja = db.execute("SELECT coalesce(sum(kwota),0) FROM oplaty WHERE budynek_id=? AND rodzaj='smieci' AND okres=?",
+                            (budynek_id, om)).fetchone()[0]
+    if deklaracja:
+        nal = db.execute("SELECT coalesce(sum(p.kwota),0) FROM naliczenia_pozycje p JOIN naliczenia n ON n.id = p.naliczenie_id "
+                         "JOIN umowy u ON u.id = n.umowa_id JOIN lokale l ON l.id = u.lokal_id "
+                         "WHERE l.budynek_id=? AND n.okres_media=? AND p.tytul LIKE 'Wywóz%'", (budynek_id, om)).fetchone()[0]
+        if deklaracja > nal:
+            pozycje.append({"opis": "Śmieci", "powod": f"deklaracja {deklaracja / 100:.2f} zł − naliczone najemcom "
+                                                         f"{nal / 100:.2f} zł".replace(".", ","), "kwota": deklaracja - nal})
+    return {"okres": om, "pozycje": pozycje, "suma": sum(p["kwota"] for p in pozycje)}
+
+
 @bp.get("/")
 def pulpit():
     db = get_db()
@@ -233,7 +266,9 @@ def pulpit():
                 w[rodzaj] = {"okres": f["okres"], "zuzycie": f["zuzycie"], "kwota": f["kwota"],
                              "rok_temu": p["zuzycie"] if p else None}
         w["zebrane"] = zebrane.get(b["id"], pusto)
-        if w["czynsz"] or w["oplaty"] or w.get("woda") or w.get("cieplo") or w["zebrane"]["suma"]:
+        w["wlasciciel"] = koszty_wlasciciela(b["id"])
+        if w["czynsz"] or w["oplaty"] or w.get("woda") or w.get("cieplo") or w["zebrane"]["suma"] or (
+                w["wlasciciel"] and w["wlasciciel"]["suma"]):
             media.append(w)
     return render_template(
         "admin/pulpit.html", active="pulpit", media=media, zebrane=zebrane.get("razem", pusto), mies_zb=mies_zb,
