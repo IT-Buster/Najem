@@ -197,6 +197,21 @@ def pulpit():
         czynsz_m, oplaty_m = r[0] or 0, r[1] or 0
     else:
         czynsz_m, oplaty_m = sum(u["czynsz"] for u in aktywne), sum(u["oplaty"] for u in aktywne)
+    # zebrane od najemców w miesiącu ostatnich naliczeń (data wpłaty w tym miesiącu): przelew / gotówka / inne
+    mies_zb = ost or date.today().strftime("%Y-%m")
+    SQL_ZB = ("SELECT l.budynek_id AS bid, CASE WHEN w.opis LIKE 'gotówka%' THEN 'gotowka' "
+              "WHEN w.opis LIKE 'przelew%' THEN 'przelew' ELSE 'inne' END AS sposob, sum(w.kwota) AS kw "
+              "FROM wplaty w JOIN umowy u ON u.id = w.umowa_id JOIN lokale l ON l.id = u.lokal_id "
+              "WHERE substr(w.data, 1, 7) = ? GROUP BY 1, 2")
+    zebrane = {}
+    for r in db.execute(SQL_ZB, (mies_zb,)):
+        for klucz in (r["bid"], "razem"):
+            z = zebrane.setdefault(klucz, {"przelew": 0, "gotowka": 0, "inne": 0})
+            z[r["sposob"]] += r["kw"]
+    for z in zebrane.values():
+        z["suma"] = z["przelew"] + z["gotowka"] + z["inne"]
+    pusto = {"przelew": 0, "gotowka": 0, "inne": 0, "suma": 0}
+
     # rozbicie na budynki: naliczone czynsz/opłaty i zużycie mediów z ostatniej faktury (z porównaniem r/r)
     media = []
     for b in db.execute("SELECT id, nazwa FROM budynki ORDER BY nazwa"):
@@ -217,10 +232,11 @@ def pulpit():
                                (b["id"], rodzaj, rok_temu)).fetchone()
                 w[rodzaj] = {"okres": f["okres"], "zuzycie": f["zuzycie"], "kwota": f["kwota"],
                              "rok_temu": p["zuzycie"] if p else None}
-        if w["czynsz"] or w["oplaty"] or w.get("woda") or w.get("cieplo"):
+        w["zebrane"] = zebrane.get(b["id"], pusto)
+        if w["czynsz"] or w["oplaty"] or w.get("woda") or w.get("cieplo") or w["zebrane"]["suma"]:
             media.append(w)
     return render_template(
-        "admin/pulpit.html", active="pulpit", media=media,
+        "admin/pulpit.html", active="pulpit", media=media, zebrane=zebrane.get("razem", pusto), mies_zb=mies_zb,
         lokale_n=lokale_n, wolne_n=lokale_n - len(zajete), aktywne_n=len(aktywne),
         klienci_n=klienci_n, przychod=przychod, konczace=konczace, przyszle=przyszle,
         czynsz_m=czynsz_m, oplaty_m=oplaty_m, okres_nal=ost)
