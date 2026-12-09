@@ -25,33 +25,47 @@
 </div>
 
 {% if media %}
+{% for b in media %}
 <section class="panel-box">
-  <h2>Budynki: należności i media</h2>
-  <div class="table-wrap"><table class="table">
-    <thead><tr><th>Budynek</th><th class="num">Czynsz{% if okres_nal %} {{ okres_nal|okres }}{% endif %}</th><th class="num">Opłaty najemców</th>
-      <th class="num">Zebrane</th><th class="num">Woda</th><th class="num">Ciepło</th><th class="num">Koszt właściciela</th></tr></thead>
-    <tbody>{% for b in media %}
-      <tr><td data-label="Budynek"><strong>{{ b.nazwa }}</strong></td>
-        <td data-label="Czynsz" class="num">{{ b.czynsz|zl if b.czynsz else '—' }}</td>
-        <td data-label="Opłaty najemców" class="num">{{ b.oplaty|zl if b.oplaty else '—' }}</td>
-        <td data-label="Zebrane" class="num"><strong>{{ b.zebrane.suma|zl }}</strong>
-          <span class="line muted small">przelewy {{ b.zebrane.przelew|zl }} · gotówka {{ b.zebrane.gotowka|zl }}{% if b.zebrane.inne %} · inne {{ b.zebrane.inne|zl }}{% endif %}</span>
-          {% set zost = b.czynsz + b.oplaty - b.zebrane.suma %}<span class="line small {{ 'neg' if zost > 0 }}">{{ ('zostało ' ~ (zost|zl)) if zost > 0 else ('nadpłata ' ~ ((-zost)|zl) if zost < 0 else 'komplet') }}</span></td>
-        {% for rodzaj, jedn, mz in (('woda', 'm³', 2), ('cieplo', 'GJ', 3)) %}{% set m = b[rodzaj] if rodzaj in b else none %}
-        <td data-label="{{ 'Woda' if rodzaj == 'woda' else 'Ciepło' }}" class="num">{% if m %}
-          <strong>{{ m.zuzycie|liczba(mz) }} {{ jedn }}</strong> · {{ m.kwota|zl }}
-          <span class="line muted small">za {{ m.okres|okres }}{% if m.rok_temu is not none %} · rok temu {{ m.rok_temu|liczba(mz) }} {{ jedn }}
-            {%- if m.rok_temu %} ({{ '%+d'|format(((m.zuzycie - m.rok_temu) / m.rok_temu * 100)|round|int) }}%){% endif %}{% endif %}</span>
-        {% else %}—{% endif %}</td>{% endfor %}
-        <td data-label="Koszt właściciela" class="num">{% if b.wlasciciel and b.wlasciciel.pozycje %}
-          <strong class="neg">{{ b.wlasciciel.suma|zl }}</strong><span class="line muted small">za {{ b.wlasciciel.okres|okres }}</span>
-          {% for p in b.wlasciciel.pozycje %}<span class="line small" title="{{ p.powod }}">{{ p.opis }}: {{ p.kwota|zl }} <span class="muted">({{ p.powod }})</span></span>{% endfor %}
-        {% else %}—{% endif %}</td>
-      </tr>
-    {% endfor %}</tbody>
-  </table></div>
-  <p class="muted small">Zużycie i koszt z ostatniej faktury budynku (<a href="{{ url_for('zarzadca.faktury') }}">Faktury mediów</a>); czynsz i opłaty — naliczone najemcom; zebrane — wpłaty z datą w miesiącu {{ mies_zb|okres }} (sposób wg zapisu wpłaty). Koszt właściciela — woda i ciepło lokali, za które nikt nie dostał naliczenia (pustostany, mieszkanie bez naliczeń), oraz śmieci ponad naliczone najemcom.</p>
+  <h2>{{ b.nazwa }}</h2>
+  <div class="bud-grupy">
+    <div class="bud-grupa">
+      <h3>Należności{% if okres_nal %} · {{ okres_nal|okres }}{% endif %}</h3>
+      <dl class="bud-dl">
+        <dt>Czynsz</dt><dd>{{ b.czynsz|zl }}</dd>
+        <dt>Opłaty najemców</dt><dd>{{ b.oplaty|zl }}</dd>
+        <dt>Zebrane przelewem</dt><dd>{{ b.zebrane.przelew|zl }}</dd>
+        <dt>Zebrane gotówką</dt><dd>{{ b.zebrane.gotowka|zl }}</dd>
+        {% if b.zebrane.inne %}<dt>Zebrane — inne</dt><dd>{{ b.zebrane.inne|zl }}</dd>{% endif %}
+        {% set zost = b.czynsz + b.oplaty - b.zebrane.suma %}
+        <dt class="bud-suma">{{ 'Zostało' if zost > 0 else ('Nadpłata' if zost < 0 else 'Komplet') }}</dt>
+        <dd class="bud-suma {{ 'neg' if zost > 0 }}">{{ (zost if zost >= 0 else -zost)|zl }}</dd>
+      </dl>
+    </div>
+    <div class="bud-grupa">
+      <h3>Media{% if b.woda or b.cieplo %} · {{ (b.woda or b.cieplo).okres|okres }}{% endif %}</h3>
+      <dl class="bud-dl">
+        {% for rodzaj, nazwa, jedn, mz in (('woda', 'Woda', 'm³', 2), ('cieplo', 'Ciepło', 'GJ', 3)) %}{% set m = b[rodzaj] if rodzaj in b else none %}
+        <dt>{{ nazwa }}</dt><dd>{% if m %}{{ m.kwota|zl }}<span class="line muted small">{{ m.zuzycie|liczba(mz) }} {{ jedn }}
+          {%- if m.rok_temu is not none %} · rok temu {{ m.rok_temu|liczba(mz) }}{% if m.rok_temu %} ({{ '%+d'|format(((m.zuzycie - m.rok_temu) / m.rok_temu * 100)|round|int) }}%){% endif %}{% endif %}</span>{% else %}—{% endif %}</dd>
+        {% endfor %}
+        {% if b.woda or b.cieplo %}<dt class="bud-suma">Faktury razem</dt><dd class="bud-suma">{{ ((b.woda.kwota if b.woda else 0) + (b.cieplo.kwota if b.cieplo else 0))|zl }}</dd>{% endif %}
+      </dl>
+    </div>
+    <div class="bud-grupa">
+      <h3>Koszt właściciela{% if b.wlasciciel %} · {{ b.wlasciciel.okres|okres }}{% endif %}</h3>
+      {% if b.wlasciciel and b.wlasciciel.pozycje %}
+      <dl class="bud-dl">
+        {% for p in b.wlasciciel.pozycje %}<dt>{{ p.opis }}<span class="line muted small">{{ p.powod }}</span></dt><dd>{{ p.kwota|zl }}</dd>{% endfor %}
+        <dt class="bud-suma">Razem</dt><dd class="bud-suma neg">{{ b.wlasciciel.suma|zl }}</dd>
+      </dl>
+      {% else %}<p class="muted small">Brak — wszystkie lokale rozliczone z najemcami.</p>{% endif %}
+    </div>
+  </div>
 </section>
+{% endfor %}
+<p class="muted small">Media — zużycie i koszt z ostatniej faktury budynku (<a href="{{ url_for('zarzadca.faktury') }}">Faktury mediów</a>).
+  Zebrane — wpłaty z datą w miesiącu {{ mies_zb|okres }}. Koszt właściciela — woda i ciepło lokali bez naliczeń (pustostany, mieszkanie zarządcy) oraz śmieci ponad naliczone najemcom.</p>
 {% endif %}
 
 <section class="panel-box">

@@ -469,3 +469,13 @@ a.who-login { color: var(--text); text-decoration: none; } a.who-login:hover { c
 .kr-wybor { display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; }
 .kr-grupa { margin: 1.2rem 0 .3rem; font-size: 1rem; display: flex; gap: .6rem; align-items: baseline; }
 .kr-grupa:first-of-type { margin-top: .6rem; }
+
+/* pulpit: karty budynków (grupy obok siebie, na wąskim ekranie jedna pod drugą) */
+.bud-grupy { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.bud-grupa { border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem 1rem; }
+.bud-grupa h3 { margin: 0 0 .5rem; font-size: .95rem; }
+.bud-dl { display: grid; grid-template-columns: 1fr auto; gap: .35rem .8rem; margin: 0; }
+.bud-dl dt { color: var(--muted); }
+.bud-dl dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bud-dl dd .line { white-space: normal; }
+.bud-dl .bud-suma { border-top: 1px solid var(--line); padding-top: .35rem; font-weight: 600; color: var(--text); }
