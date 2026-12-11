@@ -22,7 +22,7 @@
   <tbody>
   {% for u in rows %}
     <tr>
-      <td data-label="Numer"><a href="{{ url_for('zarzadca.umowa_edycja', uid=u.id) }}"><strong>{{ u.numer }}</strong></a><br><span class="muted small">{{ u.rodzaj }}</span></td>
+      <td data-label="Numer"><a href="{{ url_for('zarzadca.umowa_edycja', uid=u.id) }}"><strong>{{ u.numer }}</strong></a>{% for n, url in u.dokumenty|linki %} <a href="{{ url }}" target="_blank" rel="noopener" title="{{ n }}">📄</a>{% endfor %}<br><span class="muted small">{{ u.rodzaj }}</span></td>
       <td data-label="Lokal"><a href="{{ url_for('zarzadca.lokal_edycja', lid=u.lokal_id) }}">{{ u.lokal_nazwa }}</a></td>
       <td data-label="Najemca"><a href="{{ url_for('zarzadca.klient_edycja', kid=u.najemca_id) }}">{{ u.najemca_nazwa or u.najemca_login }}</a></td>
       <td data-label="Okres">{{ u.data_od|data }} –<br>{{ (u.rozwiazana_dnia or u.data_do)|data if (u.rozwiazana_dnia or u.data_do) else 'czas nieokreślony' }}</td>

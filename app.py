@@ -373,6 +373,9 @@ def init_db():
                                 ("umowy", "liczba_osob", "INTEGER NOT NULL DEFAULT 1"),
                                 # 1 = bez zawiadomień (np. mieszkanie zarządcy): najemca widzi tylko zużycie i faktury
                                 ("umowy", "tylko_informacja", "INTEGER NOT NULL DEFAULT 0"),
+                                # tylko dla zarządcy: linki do dokumentów (umowa, protokół na Drive) i notatka wewnętrzna
+                                ("umowy", "dokumenty", "TEXT"),
+                                ("umowy", "notatka", "TEXT"),
                                 ("lokale", "budynek_id", "INTEGER REFERENCES budynki(id)"),
                                 ("faktury", "budynek_id", "INTEGER REFERENCES budynki(id)"),
                                 # zapłata faktury przez zarządcę (zakładka Opłaty)

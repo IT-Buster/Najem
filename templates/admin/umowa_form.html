@@ -55,6 +55,12 @@
     udział w kosztach mediów i faktury MWiO / OPEC.</label>
   {{ area(f, "uwagi", "Uwagi", hint="Widoczne dla najemcy", rows=3) }}
 
+  <h2>Dokumenty i notatki <span class="muted small">(tylko dla zarządcy — najemca tego nie widzi)</span></h2>
+  {% set linki = f.raw.get("dokumenty")|linki %}
+  {% if linki %}<ul class="dok-linki">{% for n, url in linki %}<li><a href="{{ url }}" target="_blank" rel="noopener">📄 {{ n }}</a></li>{% endfor %}</ul>{% endif %}
+  {{ area(f, "dokumenty", "Linki do dokumentów", hint="Jedna linia na dokument: Nazwa | https://docs.google.com/… (umowa, protokół, aneksy)", rows=3) }}
+  {{ area(f, "notatka", "Notatka wewnętrzna", hint="Np. zaległości, ustalenia — widoczna tylko w panelu zarządcy", rows=2) }}
+
   <div class="form-actions">
     <button class="btn btn-primary" type="submit">{{ 'Zapisz zmiany' if u else 'Dodaj umowę' }}</button>
     <a href="{{ url_for('zarzadca.umowy') }}">Anuluj</a>

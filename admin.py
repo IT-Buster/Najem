@@ -49,6 +49,24 @@ def _ctx():
             "today": date.today().isoformat()}
 
 
+def linki_dokumentow(tekst):
+    """„Nazwa | https://…” (albo sam adres) w każdej linii → [(nazwa, adres)]."""
+    out = []
+    for linia in (tekst or "").splitlines():
+        linia = linia.strip()
+        if not linia:
+            continue
+        nazwa, _, url = linia.rpartition("|") if "|" in linia else ("", "", linia)
+        url, nazwa = url.strip(), nazwa.strip()
+        out.append((nazwa or url, url))
+    return out
+
+
+@bp.app_template_filter("linki")
+def _linki_filtr(tekst):
+    return linki_dokumentow(tekst)
+
+
 @bp.app_template_filter("zl_input")
 def zl_input(grosze):
     if grosze in (None, ""):
@@ -452,6 +470,12 @@ def _umowa_form(f, uid=None):
     f.number("liczba_osob", "Liczba osób", 1, 20, required=True)
     f.text("wypowiedzenie", "Okres wypowiedzenia", max_len=100)
     f.text("uwagi", "Uwagi", max_len=4000)
+    dok = f.text("dokumenty", "Dokumenty", max_len=4000)
+    for nazwa, url in linki_dokumentow(dok):
+        if not re.fullmatch(r"https://\S+", url):
+            f.error("dokumenty", f"Każda linia: „Nazwa | https://…” — niepoprawny adres: {url[:60]}")
+            break
+    f.text("notatka", "Notatka wewnętrzna", max_len=4000)
     f.clean["tylko_informacja"] = 1 if f.raw.get("tylko_informacja") == "1" else 0
     # jeden lokal nie może mieć dwóch umów w tym samym czasie
     if f.ok:
